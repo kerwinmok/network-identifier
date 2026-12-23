@@ -320,3 +320,50 @@ function renderTable() {
   $('empty').hidden = list.length > 0;
   setText($('empty'), total ? 'No networks match these filters.' : 'No networks heard yet. Try Rescan, or move closer to an access point.');
 }
+
+// ---- summary cards -------------------------------------------------------
+
+function card(id, title, detail, small) {
+  const [, strong, span, note] = $(id).children;
+  setText(strong, title);
+  setText(span, detail);
+  setText(note, small);
+}
+
+function renderCards() {
+  const { networks, winners } = state.scan;
+  const find = (id) => networks.find((n) => n.id === id);
+  const [closest, widest, best] = [find(winners.closest), find(winners.widest), find(winners.best)];
+  const none = [DASH, 'Nothing heard yet', ''];
+  const place = (n) => `${n.band} GHz channel ${n.channel}`;
+  card('closest', ...(closest ? [name(closest), `${dbm(closest)}, est. ${distance(closest.distance_m)}`, `${place(closest)}, line of sight`] : none));
+  card('widest', ...(widest ? [name(widest), `${widthText(widest)}, ${widest.standard}`, `${place(widest)}, max PHY ${mbps(widest.max_rate)}`] : none));
+  card('best', ...(best ? [name(best), `Score ${best.score.total} of 100, est. ${mbps(best.expected_rate)}`, `${place(best)}, not a measurement`] : none));
+  for (const [id, n] of [['closest', closest], ['widest', widest], ['best', best]]) $(id).network = n;
+}
+
+function renderActive() {
+  const { link, latency, test } = state.live;
+  $('active').network = state.scan?.networks.find((n) => n.active);
+  if (!link) return card('active', 'Not connected', 'Join a Wi-Fi network to see live stats', '');
+  const [gateway] = latency;
+  const ping = gateway ? `Ping ${ms(gateway.avg_ms)}, jitter ${ms(gateway.jitter_ms)}, loss ${or(gateway.loss_pct, (l) => `${fixed(l)}%`)}` : 'No gateway to ping';
+  const result = test.via_wifi && test.result;
+  const measured = result ? `Measured ↓ ${mbps(result.down_mbps)} ↑ ${mbps(result.up_mbps)}. ` : '';
+  card('active', link.ssid || '(hidden)', `Link ↓ ${mbps(link.rx_rate)} ↑ ${mbps(link.tx_rate)}`, measured + ping);
+}
+
+/** Scrolls the table to a network and opens it. */
+function reveal(n) {
+  if (!n) return;
+  [state.band, state.query] = ['', ''];
+  $('search').value = '';
+  pressBand();
+  const key = n.hidden ? `id:${n.id}` : `ssid:${n.ssid}`;
+  state.open.add(key);
+  state.selected = n.radio;
+  renderTable();
+  renderSpectrum();
+  const nodes = $('networks').tBodies[0].nodes;
+  (nodes.get(`child:${n.id}`) || nodes.get(key))?.scrollIntoView({ block: 'center' });
+}
