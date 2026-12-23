@@ -90,3 +90,32 @@ pub fn live_loop(shared: &Shared) {
         }
     }
 }
+
+/// Starts a speed test unless one is already running.
+pub fn start_test(shared: &Arc<Shared>) {
+    let mut state = shared.lock();
+    if state.live.test.running {
+        return;
+    }
+    state.live.test = Test { running: true, ..Default::default() };
+    drop(state);
+    shared.cancel_test.store(false, Relaxed);
+    let worker = shared.clone();
+    std::thread::spawn(move || {
+        let report = |phase, mbps| {
+            worker.update(|s| (s.live.test.phase, s.live.test.mbps) = (Some(phase), mbps));
+        };
+        let result = throughput::run(&Config::default(), &worker.cancel_test, &report);
+        let wifi = platform().adapter().and_then(|a| first_ipv4(&a));
+        worker.update(|s| {
+            s.live.test = match result {
+                Ok(outcome) => Test {
+                    via_wifi: Some(wifi.is_some_and(|ip| outcome.local_ip == IpAddr::V4(ip))),
+                    result: Some(outcome),
+                    ..Default::default()
+                },
+                Err(why) => Test { error: Some(why), ..Default::default() },
+            }
+        });
+    });
+}
