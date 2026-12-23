@@ -163,7 +163,7 @@ pub fn rate(standard: Standard, width: u32, streams: u8, mcs: u8) -> Option<f64>
     // 802.11ac leaves MCS 9 out where the coded bits do not divide evenly
     if standard == Standard::Wifi5 && mcs == 9 {
         let allowed = match width {
-            20 => streams % 3 == 0,
+            20 => streams.is_multiple_of(3),
             80 => streams != 6,
             160 => streams != 3,
             _ => true,

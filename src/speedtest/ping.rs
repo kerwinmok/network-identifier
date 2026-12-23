@@ -1,9 +1,9 @@
 //! One ICMP echo at a time, without administrator rights.
 
 use std::net::Ipv4Addr;
-use std::time::Duration;
 
-pub const TIMEOUT: Duration = Duration::from_millis(900);
+#[cfg(windows)]
+const TIMEOUT_MS: u32 = 900;
 
 /// Sends echoes from one local address, so replies measure the Wi-Fi path even when
 /// another adapter holds the default route.
@@ -39,7 +39,7 @@ impl Pinger {
                 std::ptr::null(),
                 reply.as_mut_ptr().cast(),
                 size_of_val(&reply) as u32,
-                TIMEOUT.as_millis() as u32,
+                TIMEOUT_MS,
             )
         };
         // Windows rounds its own figure to whole milliseconds, so time it here
