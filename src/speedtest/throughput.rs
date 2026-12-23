@@ -234,3 +234,106 @@ pub fn run(config: &Config, cancel: &AtomicBool, report: &dyn Fn(Phase, f64)) ->
     let (up_mbps, sent) = phase(Phase::Upload, config, addr, cancel, report)?;
     Ok(Outcome { down_mbps, up_mbps, bytes: received + sent, local_ip })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+
+    /// A tiny stand-in for the public test server.
+    fn serve(status: &'static str) -> Config {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                std::thread::spawn(move || answer(stream, status));
+            }
+        });
+        Config {
+            host: "127.0.0.1".into(),
+            port,
+            streams: 2,
+            duration: Duration::from_millis(600),
+            grace: Duration::from_millis(500),
+            max_download: 4_000_000,
+            max_upload: 2_000_000,
+        }
+    }
+
+    fn answer(stream: TcpStream, status: &str) -> Option<()> {
+        let mut out = stream.try_clone().ok()?;
+        let mut input = BufReader::new(stream);
+        loop {
+            let (mut first, mut line, mut length) = (String::new(), String::new(), 0u64);
+            input.read_line(&mut first).ok().filter(|&n| n > 0)?;
+            while line != "\r\n" {
+                line.clear();
+                input.read_line(&mut line).ok().filter(|&n| n > 0)?;
+                if let Some(v) = line.strip_prefix("Content-Length: ") {
+                    length = v.trim().parse().ok()?;
+                }
+            }
+            std::io::copy(&mut (&mut input).take(length), &mut std::io::sink()).ok()?;
+            let size: usize = match first.split_once("bytes=") {
+                Some((_, rest)) => rest.split(' ').next()?.parse().ok()?,
+                None => 2,
+            };
+            write!(out, "HTTP/1.1 {status}\r\nContent-Length: {size}\r\n\r\n").ok()?;
+            out.write_all(&vec![0; size]).ok()?;
+        }
+    }
+
+    #[test]
+    fn measures_both_directions() {
+        let config = serve("200 OK");
+        let phases = Mutex::new(Vec::new());
+        let report = |phase, _| phases.lock().unwrap().push(phase);
+        let out = run(&config, &AtomicBool::new(false), &report).unwrap();
+        assert!(out.down_mbps > 0.0 && out.up_mbps > 0.0, "{out:?}");
+        assert!(out.bytes >= 4_000_000);
+        assert_eq!(out.local_ip, IpAddr::from([127, 0, 0, 1]));
+        assert!(phases.lock().unwrap().contains(&Phase::Upload));
+    }
+
+    #[test]
+    fn stops_when_cancelled() {
+        let config = Config { duration: Duration::from_secs(30), max_download: u64::MAX / 2, ..stall() };
+        let cancel = AtomicBool::new(false);
+        let started = Instant::now();
+        let result = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(200));
+                cancel.store(true, Relaxed);
+            });
+            run(&config, &cancel, &|_, _| {})
+        });
+        assert_eq!(result, Err("cancelled".into()));
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    /// A server that accepts and then never says a word.
+    fn stall() -> Config {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || listener.incoming().collect::<Vec<_>>());
+        Config { host: "127.0.0.1".into(), port, streams: 2, ..Default::default() }
+    }
+
+    #[test]
+    fn times_out_and_reports_refusals() {
+        let config = Config { duration: Duration::from_millis(300), ..stall() };
+        let result = run(&config, &AtomicBool::new(false), &|_, _| {});
+        assert_eq!(result, Err("no data got through in time".into()));
+        let result = run(&serve("429 Too Many"), &AtomicBool::new(false), &|_, _| {});
+        assert_eq!(result, Err("test server answered 429".into()));
+    }
+
+    #[test]
+    fn ignores_the_ramp_up() {
+        // 1 MB in the slow first second, then 10 MB each second
+        let samples = [(0.0, 0), (1.0, 1_000_000), (2.0, 11_000_000), (3.0, 21_000_000), (4.0, 31_000_000)];
+        assert_eq!(steady_rate(&samples), 80.0);
+        assert_eq!(steady_rate(&[]), 0.0);
+    }
+}
