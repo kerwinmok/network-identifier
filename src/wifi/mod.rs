@@ -4,6 +4,7 @@ pub mod channel;
 pub mod ie;
 pub mod oui;
 pub mod phy;
+pub mod recommend;
 pub mod rf;
 pub mod score;
 pub mod security;
