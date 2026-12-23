@@ -112,3 +112,46 @@ fn download_worker(shared: &Shared) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// Uploads in growing requests and counts only what the server acknowledged: bytes
+/// sitting in local socket buffers have not been sent yet. Returns this worker's Mbps.
+fn upload_worker(shared: &Shared, deadline: Instant, live: &Mutex<f64>) -> Result<f64, String> {
+    let chunk = [0x5au8; UPLOAD_CHUNK];
+    let budget = shared.config.max_upload / shared.config.streams as u64;
+    let mut connection = shared.connect().map_err(|e| e.to_string())?;
+    let (mut size, mut sent, mut requests) = (128 * 1024u64, 0u64, 0u32);
+    let (mut counted, mut seconds, mut rate) = (0u64, 0.0, 0.0);
+    while !shared.stop.load(Relaxed) && sent < budget {
+        size = size.min(budget - sent);
+        let started = Instant::now();
+        let head = match connection.post("/__up", size, &chunk) {
+            Ok(head) => head,
+            // a half-finished request is not evidence of anything; keep what was acknowledged
+            Err(_) if requests > 0 => break,
+            Err(e) => return Err(e.to_string()),
+        };
+        if head.status != 200 {
+            return Err(format!("test server answered {}", head.status));
+        }
+        let took = started.elapsed().as_secs_f64();
+        shared.bytes.fetch_add(size, Relaxed);
+        sent += size;
+        requests += 1;
+        // the first request pays for connection ramp-up, so later ones replace it
+        if requests == 2 {
+            (counted, seconds) = (0, 0.0);
+        }
+        counted += size;
+        seconds += took;
+        let previous = std::mem::replace(&mut rate, mbps(counted, seconds));
+        *live.lock().unwrap() += rate - previous;
+        let left = deadline.saturating_duration_since(Instant::now()).as_secs_f64();
+        if left <= 0.0 || head.length.is_none() {
+            break;
+        }
+        // aim for about a second per request, and never more than fits before the deadline
+        let per_second = size as f64 / took.max(0.001);
+        size = (per_second * left.min(1.0)).clamp(64.0 * 1024.0, 16.0 * 1024.0 * 1024.0) as u64;
+    }
+    Ok(rate)
+}
