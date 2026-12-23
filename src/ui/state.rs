@@ -145,3 +145,33 @@ impl State {
         !self.live.test.running && (self.scan_requested || scheduled)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scans_only_when_watched_and_not_testing() {
+        let shared = Shared::new(5, false);
+        assert!(shared.lock().scan_due(), "the first scan runs before any browser connects");
+        shared.update(|s| s.scan_requested = false);
+        assert!(!shared.lock().scan_due());
+        shared.client_joined();
+        assert!(shared.lock().scan_due());
+        shared.update(|s| s.live.test.running = true);
+        assert!(!shared.lock().scan_due());
+        shared.update(|s| (s.live.test.running, s.live.auto) = (false, false));
+        assert!(!shared.lock().scan_due());
+        shared.client_left();
+        assert!(!shared.lock().watched());
+    }
+
+    #[test]
+    fn publishing_bumps_sequence_numbers() {
+        let shared = Shared::new(5, false);
+        let before = shared.lock().live_seq;
+        shared.publish_scan("{}".into());
+        let state = shared.lock();
+        assert_eq!((state.scan_seq, state.live_seq, &*state.scan), (1, before + 1, "{}"));
+    }
+}
