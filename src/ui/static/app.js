@@ -367,3 +367,67 @@ function reveal(n) {
   const nodes = $('networks').tBodies[0].nodes;
   (nodes.get(`child:${n.id}`) || nodes.get(key))?.scrollIntoView({ block: 'center' });
 }
+
+// ---- channel occupancy ---------------------------------------------------
+
+const BANDS = [
+  { band: '2.4', lo: 2400, hi: 2484, base: 2407, ticks: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13], few: [1, 6, 11] },
+  { band: '5', lo: 5160, hi: 5900, base: 5000, ticks: [36, 52, 64, 100, 116, 132, 149, 165], wide: true },
+  { band: '6', lo: 5935, hi: 7125, base: 5950, ticks: [1, 33, 65, 97, 129, 161, 193, 225], wide: true },
+];
+const PLOT = { height: 158, top: 14, floor: 138, left: 26 };
+const levelY = (level) => PLOT.floor - ((Math.max(-95, Math.min(-30, level)) + 95) / 65) * (PLOT.floor - PLOT.top);
+
+/** One curve per physical radio, labelled with every SSID it sends. */
+function radiosIn(band) {
+  const radios = new Map();
+  for (const n of state.scan.networks) {
+    if (n.band !== band) continue;
+    const r = radios.get(n.radio);
+    if (!r) radios.set(n.radio, { id: n.radio, n, names: [name(n)], active: n.active });
+    else {
+      if (!r.names.includes(name(n))) r.names.push(name(n));
+      if (n.rssi > r.n.rssi) r.n = n;
+      r.active ||= n.active;
+    }
+  }
+  return [...radios.values()].sort((a, b) => a.n.rssi - b.n.rssi);
+}
+
+function spansOf(n) {
+  if (!n.layout) return [[n.freq - 10, n.freq + 10]];
+  const { center, second } = n.layout;
+  const half = n.layout.width / (second ? 4 : 2);
+  return [center, second].filter(Boolean).map((c) => [c - half, c + half]);
+}
+
+function curve(n, x) {
+  const top = levelY(n.rssi);
+  return spansOf(n).map(([lo, hi]) => {
+    const [a, b] = [x(lo), x(hi)];
+    const e = (b - a) / 6;
+    return `M${a} ${PLOT.floor}C${a + e} ${PLOT.floor} ${a + e} ${top} ${a + 2 * e} ${top}L${b - 2 * e} ${top}C${b - e} ${top} ${b - e} ${PLOT.floor} ${b} ${PLOT.floor}`;
+  }).join('');
+}
+
+function createBand({ band, wide }) {
+  const box = el('div', wide ? 'band wide' : 'band');
+  const plot = svg('svg', { role: 'img', 'aria-label': `${band} GHz access points by channel and signal` });
+  box.parts = { plot, axis: svg('g'), curves: svg('g'), labels: svg('g'), pick: svg('path', { class: 'pick' }), cursor: svg('line', { class: 'cursor' }) };
+  plot.append(...['axis', 'curves', 'labels', 'pick', 'cursor'].map((k) => box.parts[k]));
+  box.append(el('h2'), el('p'), plot);
+  plot.addEventListener('pointermove', (e) => probe(box, e));
+  plot.addEventListener('pointerleave', () => { hideTip(); box.parts.cursor.setAttribute('visibility', 'hidden'); });
+  box.parts.cursor.setAttribute('visibility', 'hidden');
+  return box;
+}
+
+/** Lists everything heard at the frequency under the pointer. */
+function probe(box, e) {
+  const at = box.scale.invert(e.clientX - box.parts.plot.getBoundingClientRect().left);
+  const here = box.radios.filter((r) => spansOf(r.n).some(([lo, hi]) => at >= lo && at <= hi)).reverse();
+  const x = box.scale(at);
+  for (const [k, v] of Object.entries({ x1: x, x2: x, y1: PLOT.top, y2: PLOT.floor, visibility: 'visible' })) box.parts.cursor.setAttribute(k, v);
+  const lines = here.slice(0, 8).map((r) => [`${r.names[0]}${r.names.length > 1 ? ` +${r.names.length - 1}` : ''}`, `${dbm(r.n)}, ch ${r.n.channel}, ${widthText(r.n)}`]);
+  showTip(e.clientX, e.clientY, `${Math.round(at)} MHz`, lines, here.length > 8 ? `and ${here.length - 8} more` : here.length ? '' : 'Nothing heard here');
+}
