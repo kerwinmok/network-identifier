@@ -2,6 +2,12 @@
 
 A small Wi-Fi analyzer that ranks nearby networks and inspects the active connection in real time. It is a single Rust binary of about 0.7 MB that uses about 9 MB of RAM on Windows 11, with no web framework or bundled browser.
 
+## Download
+
+**[Download wifi-identifier.exe](https://github.com/kerwinmok/network-identifier/releases/latest/download/wifi-identifier.exe)** for 64-bit Windows 10 or 11, then double-click it. There is nothing to install.
+
+The file is not code-signed, so Windows may show "Windows protected your PC". Choose **More info**, then **Run anyway**. Checksums and notes are on the [releases page](https://github.com/kerwinmok/network-identifier/releases).
+
 <!-- Screenshot placeholder: save an image as docs/screenshot.png and link it here.
      Blur SSIDs and BSSIDs first, because they can reveal where you live. -->
 
@@ -15,7 +21,7 @@ A small Wi-Fi analyzer that ranks nearby networks and inspects the active connec
 
 Values an access point does not advertise appear as `—`. Nothing is filled in by guessing.
 
-## Build and run
+## Build from source
 
 You need [Rust](https://rustup.rs) 1.88 or newer.
 
