@@ -10,6 +10,8 @@ pub mod rf;
 pub mod scanner;
 pub mod score;
 pub mod security;
+#[cfg(windows)]
+pub mod windows;
 
 use channel::Band;
 use ie::{BssLoad, Elements, Roaming};
