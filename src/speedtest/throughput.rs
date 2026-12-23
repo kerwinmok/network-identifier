@@ -155,3 +155,82 @@ fn upload_worker(shared: &Shared, deadline: Instant, live: &Mutex<f64>) -> Resul
     }
     Ok(rate)
 }
+
+fn resolve(config: &Config) -> Result<(SocketAddr, IpAddr), String> {
+    let addrs = (config.host.as_str(), config.port).to_socket_addrs();
+    let addrs = addrs.map_err(|_| format!("could not look up {}; is there internet access?", config.host))?;
+    let mut last = format!("no address found for {}", config.host);
+    for addr in addrs {
+        match TcpStream::connect_timeout(&addr, Duration::from_secs(3)) {
+            Ok(stream) => return Ok((addr, stream.local_addr().map_err(|e| e.to_string())?.ip())),
+            Err(e) => last = format!("could not reach {}: {e}", config.host),
+        }
+    }
+    Err(last)
+}
+
+/// Runs one phase, calling `report` with the current Mbps about ten times a second.
+fn phase(
+    kind: Phase,
+    config: &Config,
+    addr: SocketAddr,
+    cancel: &AtomicBool,
+    report: &dyn Fn(Phase, f64),
+) -> Result<(f64, u64), String> {
+    let shared = Shared {
+        config,
+        addr,
+        stop: AtomicBool::new(false),
+        bytes: AtomicU64::new(0),
+        problem: Mutex::default(),
+    };
+    let live = Mutex::new(0.0);
+    let started = Instant::now();
+    let deadline = started + config.duration;
+    let limit = if kind == Phase::Upload { deadline + config.grace } else { deadline };
+    let mut samples = vec![(0.0, 0)];
+    std::thread::scope(|scope| {
+        let worker = || {
+            let result = match kind {
+                Phase::Download => download_worker(&shared),
+                Phase::Upload => upload_worker(&shared, deadline, &live).map(drop),
+            };
+            result.unwrap_or_else(|why| shared.fail(why));
+        };
+        let spawn = |_| std::thread::Builder::new().stack_size(128 * 1024).spawn_scoped(scope, worker);
+        let workers: Vec<_> = (0..config.streams).filter_map(|i| spawn(i).ok()).collect();
+        while workers.iter().any(|w| !w.is_finished()) {
+            std::thread::sleep(TICK);
+            samples.push((started.elapsed().as_secs_f64(), shared.bytes.load(Relaxed)));
+            let rate = match kind {
+                Phase::Download => steady_rate(&samples[samples.len().saturating_sub(6)..]),
+                Phase::Upload => *live.lock().unwrap(),
+            };
+            report(kind, rate);
+            if cancel.load(Relaxed) || Instant::now() >= limit {
+                shared.stop.store(true, Relaxed);
+            }
+        }
+    });
+    if cancel.load(Relaxed) {
+        return Err("cancelled".into());
+    }
+    let bytes = shared.bytes.load(Relaxed);
+    if bytes == 0 {
+        let why = shared.problem.lock().unwrap().take();
+        return Err(why.unwrap_or_else(|| "no data got through in time".into()));
+    }
+    let rate = match kind {
+        Phase::Download => steady_rate(&samples),
+        Phase::Upload => *live.lock().unwrap(),
+    };
+    Ok((rate, bytes))
+}
+
+/// Measures download, then upload. Returns early with an error when `cancel` is set.
+pub fn run(config: &Config, cancel: &AtomicBool, report: &dyn Fn(Phase, f64)) -> Result<Outcome, String> {
+    let (addr, local_ip) = resolve(config)?;
+    let (down_mbps, received) = phase(Phase::Download, config, addr, cancel, report)?;
+    let (up_mbps, sent) = phase(Phase::Upload, config, addr, cancel, report)?;
+    Ok(Outcome { down_mbps, up_mbps, bytes: received + sent, local_ip })
+}
