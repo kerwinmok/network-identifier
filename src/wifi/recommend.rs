@@ -53,3 +53,34 @@ fn best(band: Band, radios: &[Radio]) -> Option<Pick> {
     };
     blocks.iter().filter_map(rate).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, pick)| pick)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wifi::rf::radios;
+    use crate::wifi::testing::ap;
+
+    fn picks(nets: &[crate::wifi::Network]) -> Vec<(Band, u32, u32)> {
+        recommend(&radios(nets)).iter().map(|p| (p.band, p.channel, p.neighbours)).collect()
+    }
+
+    #[test]
+    fn avoids_the_loudest_neighbours() {
+        let nets = [ap(1, -40, 2412, 20), ap(2, -45, 2462, 20), ap(3, -85, 2437, 20)];
+        assert_eq!(picks(&nets), [(Band::Ghz2, 6, 1)]);
+    }
+
+    #[test]
+    fn prefers_non_dfs_until_it_is_clearly_worse() {
+        assert_eq!(picks(&[ap(1, -50, 5180, 80)]), [(Band::Ghz5, 149, 0)]);
+        let busy = [ap(1, -50, 5180, 80), ap(2, -50, 5745, 80)];
+        let pick = &recommend(&radios(&busy))[0];
+        assert_eq!((pick.channel, pick.dfs), (52, true));
+    }
+
+    #[test]
+    fn stays_silent_about_unheard_bands() {
+        assert_eq!(picks(&[]), []);
+        assert_eq!(picks(&[ap(1, -50, 5975, 80)]), [(Band::Ghz6, 21, 0)]);
+    }
+}
