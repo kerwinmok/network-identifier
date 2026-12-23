@@ -68,6 +68,8 @@ pub fn score(n: &Network, free_airtime: f64) -> Score {
 pub struct Ranked {
     /// Unique per entry; a few APs reuse one BSSID on both bands.
     pub id: String,
+    /// Shared by all SSIDs sent from one physical radio.
+    pub radio: String,
     #[serde(flatten)]
     pub net: Network,
     pub distance_m: f64,
@@ -86,6 +88,7 @@ pub fn rank(networks: Vec<Network>, radios: &[Radio]) -> Vec<Ranked> {
             let free = rf::free_airtime(&net, radios, c);
             Ranked {
                 id: format!("{}-{}", net.bssid, net.freq),
+                radio: rf::radio_id(&net),
                 distance_m: rf::distance_m(net.rssi, net.freq),
                 co_channel: c.co_channel,
                 overlapping: c.overlapping,
@@ -112,10 +115,12 @@ pub fn winners(ranked: &[Ranked]) -> Winners {
     let id = |r: &Ranked| r.id.clone();
     let joinable = || ranked.iter().filter(|r| !r.net.wifi_direct);
     Winners {
-        closest: joinable().max_by_key(|r| r.net.rssi).map(id),
+        closest: joinable().rev().max_by_key(|r| r.net.rssi).map(id),
         widest: joinable()
             .filter(|r| r.net.layout.is_some())
-            .max_by_key(|r| (r.net.layout.map(|l| l.width), r.net.standard, r.net.band, r.net.rssi))
+            // reversed because ties go to the last entry, and the list starts with the best
+            .rev()
+            .max_by_key(|r| (r.net.layout.map(|l| l.width), r.net.standard, r.net.band, r.score.total))
             .map(id),
         best: joinable().next().map(id),
     }
