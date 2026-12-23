@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wifi-identifier</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header>
+  <h1><img src="/icon.svg" alt="" width="20" height="20">wifi-identifier</h1>
+  <p id="status" role="status">Scanning…</p>
+  <div class="tools">
+    <label class="check"><input type="checkbox" id="auto" checked> Auto</label>
+    <select id="interval" aria-label="Refresh interval">
+      <option value="3">3 s</option><option value="5" selected>5 s</option>
+      <option value="10">10 s</option><option value="30">30 s</option><option value="60">60 s</option>
+    </select>
+    <button id="scan">Rescan</button>
+    <button id="json">JSON</button>
+    <button id="csv">CSV</button>
+    <button id="theme" aria-label="Switch between dark and light">Theme</button>
+  </div>
+</header>
+
+<div id="banner" role="alert" hidden>
+  <span></span>
+  <button id="location" hidden>Open location settings</button>
+</div>
+
+<main>
+  <section class="cards" aria-label="Highlights">
+    <button class="card" id="closest"><h2>Closest AP</h2><strong>—</strong><span></span><small></small></button>
+    <button class="card" id="widest"><h2>Strongest bandwidth</h2><strong>—</strong><span></span><small></small></button>
+    <button class="card" id="best"><h2>Fastest expected</h2><strong>—</strong><span></span><small></small></button>
+    <button class="card" id="active"><h2>Active connection</h2><strong>—</strong><span></span><small></small></button>
+  </section>
+
+  <section class="mid">
+    <div class="panel" id="spectrum" aria-label="Channel occupancy"></div>
+    <div class="panel" id="adapter" aria-label="Adapter">
+      <h2>Adapter</h2>
+      <dl id="facts"></dl>
+      <div class="probe">
+        <figure id="spark" hidden>
+          <svg role="img" aria-label="Signal over the last 30 samples"></svg>
+          <figcaption></figcaption>
+        </figure>
+        <table id="latency" hidden>
+          <thead><tr><th scope="col">Ping</th><th scope="col">Avg</th><th scope="col">Jitter</th><th scope="col">Loss</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="speed">
+        <button id="test">Test internet speed</button>
+        <p id="result">Measured on this PC's own connection. Uses up to 140 MB.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="list" aria-label="Networks">
+    <div class="filters">
+      <input type="search" id="search" placeholder="Search name, BSSID or vendor" aria-label="Search networks">
+      <div class="bands" role="group" aria-label="Band">
+        <button data-band="" aria-pressed="true">All</button>
+        <button data-band="2.4" aria-pressed="false">2.4 GHz</button>
+        <button data-band="5" aria-pressed="false">5 GHz</button>
+        <button data-band="6" aria-pressed="false">6 GHz</button>
+      </div>
+      <p id="count"></p>
+    </div>
+    <div class="scroll">
+      <table id="networks">
+        <thead><tr></tr></thead>
+        <tbody></tbody>
+      </table>
+      <p id="empty" hidden></p>
+    </div>
+  </section>
+</main>
+<div id="tip" role="tooltip" hidden></div>
+</body>
+</html>

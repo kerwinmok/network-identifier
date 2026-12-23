@@ -38,6 +38,12 @@ fn radio_key(n: &Network) -> RadioKey {
     ([m[1], m[2], m[3], m[4], m[5] >> 4], n.freq)
 }
 
+/// Text form of the key, so the dashboard can draw one curve per transmitter.
+pub fn radio_id(n: &Network) -> String {
+    let ([a, b, c, d, e], freq) = radio_key(n);
+    format!("{a:02x}{b:02x}{c:02x}{d:02x}{e:x}-{freq}")
+}
+
 /// Spectrum a network occupies; an unknown width counts as its 20 MHz primary only.
 pub fn spans(n: &Network) -> Vec<Span> {
     n.layout.map_or_else(|| vec![Span::new(n.freq, 20)], |l| l.spans().collect())

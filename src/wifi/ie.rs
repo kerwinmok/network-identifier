@@ -187,7 +187,7 @@ fn rsn(b: &[u8], oui: [u8; 3]) -> Option<Rsn> {
 fn suites(b: &[u8], at: usize, oui: [u8; 3]) -> (Vec<u8>, usize) {
     let count = le16(b, at).unwrap_or(0) as usize;
     let list = b.get(at + 2..).unwrap_or_default();
-    let types = list.chunks_exact(4).take(count).filter(|s| s[..3] == oui).map(|s| s[3]).collect();
+    let types = list.as_chunks::<4>().0.iter().take(count).filter(|s| s[..3] == oui).map(|s| s[3]).collect();
     (types, at + 2 + count * 4)
 }
 

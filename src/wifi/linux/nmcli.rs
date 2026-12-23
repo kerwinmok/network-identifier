@@ -1,6 +1,5 @@
 //! Parses `nmcli -t device wifi list`. Like netsh, it hides widths and true dBm.
 
-use super::Band;
 use crate::wifi::ie::Elements;
 use crate::wifi::security::{Security, Strength};
 use crate::wifi::{Network, Sighting, parse_mac};
@@ -71,6 +70,7 @@ fn label(text: &str) -> Security {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wifi::channel::Band;
 
     #[test]
     fn parses_escaped_terse_lines() {

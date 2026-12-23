@@ -3,8 +3,8 @@
 pub mod iw;
 pub mod nmcli;
 
+use super::Network;
 use super::scanner::{Adapter, Link, ScanError, Scanner, dedupe, mark_active, subnet_mask};
-use super::{Network, channel::Band};
 use std::path::Path;
 use std::process::Command;
 

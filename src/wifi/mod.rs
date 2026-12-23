@@ -3,7 +3,9 @@
 pub mod channel;
 pub mod ie;
 #[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub mod linux;
+#[cfg(any(windows, test))]
 pub mod netsh;
 pub mod oui;
 pub mod phy;
@@ -226,5 +228,40 @@ mod tests {
         assert_eq!(parse_mac("04-18-d6-01-02-ff"), Some([4, 0x18, 0xd6, 1, 2, 0xff]));
         assert_eq!(parse_mac("04:18:d6:01:02"), None);
         assert_eq!(parse_mac("04:18:d6:01:02:ff:00"), None);
+    }
+
+    /// Beacons come from anyone in radio range, so no byte sequence may cause a panic.
+    #[test]
+    fn survives_random_elements() {
+        const IDS: [u8; 14] = [0, 1, 3, 7, 11, 45, 48, 61, 127, 191, 192, 221, 255, 255];
+        const EXTENSIONS: [u8; 5] = [35, 36, 106, 107, 108];
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut random = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 32) as usize
+        };
+        for _ in 0..20_000 {
+            let mut bytes = Vec::new();
+            for _ in 0..random() % 6 {
+                let (id, len) = (IDS[random() % IDS.len()], random() % 40);
+                bytes.extend([id, len as u8]);
+                bytes.extend((0..len).map(|_| random() as u8));
+                if id == 255 && len > 0 {
+                    let at = bytes.len() - len;
+                    bytes[at] = EXTENSIONS[random() % EXTENSIONS.len()];
+                }
+            }
+            bytes.truncate(bytes.len().saturating_sub(random() % 3));
+            let freq = [2412, 2484, 5180, 5885, 5935, 5955, 7115][random() % 7];
+            let seen = Sighting { rssi: -(random() as i32 % 100), freq, ..Default::default() };
+            let nets: Vec<Network> = Network::new(seen, &ie::parse(&bytes)).into_iter().collect();
+            let radios = rf::radios(&nets);
+            for r in score::rank(nets, &radios) {
+                assert!(r.score.total <= 100);
+            }
+            recommend::recommend(&radios);
+        }
     }
 }
