@@ -169,3 +169,38 @@ fn summary(out: &mut String, s: &Snapshot) {
     }
     out.push('\n');
 }
+
+pub fn speed_test(json: bool) -> bool {
+    let progress = !json && std::io::stderr().is_terminal();
+    let report = |phase, mbps: f64| {
+        if progress {
+            let label = if phase == Phase::Download { "Download" } else { "Upload  " };
+            eprint!("\r{label} {mbps:7.0} Mbps");
+        }
+    };
+    let result = throughput::run(&Config::default(), &false.into(), &report);
+    if progress {
+        eprint!("\r{:24}\r", "");
+    }
+    match result {
+        Ok(outcome) if json => print(&(serde_json::to_string_pretty(&outcome).unwrap_or_default() + "\n")),
+        Ok(o) => {
+            let ip = o.local_ip.to_string();
+            let wifi = platform()
+                .adapter()
+                .is_some_and(|a| a.ipv4.iter().any(|cidr| cidr.starts_with(&format!("{ip}/"))));
+            let path = if wifi { "over Wi-Fi" } else { "over another adapter, not Wi-Fi" };
+            print(&format!(
+                "Download {:.0} Mbps, upload {:.0} Mbps, {path} ({:.0} MB used)\n",
+                o.down_mbps,
+                o.up_mbps,
+                o.bytes as f64 / 1e6
+            ));
+        }
+        Err(why) => {
+            eprintln!("Speed test failed: {why}");
+            return false;
+        }
+    }
+    true
+}
