@@ -4,6 +4,7 @@ pub mod channel;
 pub mod ie;
 pub mod oui;
 pub mod phy;
+pub mod rf;
 pub mod security;
 
 use channel::Band;
@@ -128,6 +129,33 @@ pub fn ssid_text(raw: &[u8]) -> String {
             c => c,
         })
         .collect()
+}
+
+/// Shared test fixtures.
+#[cfg(test)]
+pub mod testing {
+    use super::*;
+
+    /// A two-stream Wi-Fi 6 WPA2/WPA3 access point.
+    pub fn ap(id: u8, rssi: i32, freq: u32, width: u32) -> Network {
+        let band = Band::of(freq).unwrap();
+        let caps = ie::PhyCaps { streams: Some(2), mcs: Some(11), ..Default::default() };
+        let rsn = ie::Rsn { akms: vec![2, 8], ciphers: vec![4], mfp_required: false };
+        let e = Elements { he: Some(caps), rsn: Some(rsn), ..Default::default() };
+        let ssid = format!("net{id}");
+        let seen = Sighting {
+            mac: [4, 0x18, 0xd6, 0, id, 0],
+            ssid: ssid.as_bytes(),
+            rssi,
+            freq,
+            ..Default::default()
+        };
+        let mut n = Network::new(seen, &e).unwrap();
+        let center = channel::block_center(band, freq, width).unwrap();
+        n.layout = Some(Layout::new(width, center));
+        n.max_rate = phy::rate(n.standard.unwrap(), width, 2, 11);
+        n
+    }
 }
 
 #[cfg(test)]
