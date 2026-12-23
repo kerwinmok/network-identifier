@@ -496,3 +496,90 @@ function renderSpectrum() {
   sync($('spectrum'), bands, (b) => b.band, createBand, () => {});
   for (const spec of bands) updateBand($('spectrum').nodes.get(spec.band), spec);
 }
+
+// ---- adapter -------------------------------------------------------------
+
+function renderAdapter() {
+  const { adapter } = state.scan || {};
+  const link = state.live?.link;
+  const facts = [];
+  if (adapter) {
+    facts.push(['Name', [adapter.name, adapter.description].filter(Boolean).join(', ')]);
+    facts.push(['Driver', [adapter.driver, adapter.phy].filter(Boolean).join(', ') || DASH]);
+    if (link) {
+      facts.push(['IPv4', adapter.ipv4.length ? `${adapter.ipv4.join(', ')}, mask ${adapter.subnet || DASH}` : DASH]);
+      facts.push(['IPv6', adapter.ipv6.join(', ') || DASH]);
+      facts.push(['Gateway', adapter.gateway || DASH], ['DNS', adapter.dns.join(', ') || DASH]);
+    } else {
+      facts.push(['MAC', adapter.mac || DASH], ['State', 'Not connected to Wi-Fi']);
+    }
+  } else if (state.scan) facts.push(['State', 'No adapter details available']);
+  const pairs = facts.flatMap(([label, value]) => [['dt', label, label], ['dd', label, value]]);
+  sync($('facts'), pairs, (p) => p[0] + p[1], (p) => el(p[0]), (node, p) => {
+    setText(node, p[2]);
+    if (p[0] === 'dd') node.title = p[2];
+  });
+}
+
+function renderSpark() {
+  const samples = state.live.rssi;
+  $('spark').hidden = samples.length < 2;
+  if (samples.length < 2) return;
+  const plot = $('spark').firstElementChild;
+  const size = plot.clientWidth || 160;
+  const x = (i) => 4 + (i / 29) * (size - 10);
+  // zoom in on the samples, but keep at least 16 dB in view so noise stays small
+  const middle = (Math.max(...samples) + Math.min(...samples)) / 2;
+  const reach = Math.max(8, (Math.max(...samples) - Math.min(...samples)) / 2);
+  const y = (v) => 17 - ((v - middle) / reach) * 12;
+  if (!plot.line) {
+    plot.append((plot.line = svg('path')), (plot.dot = svg('circle', { r: 4 })));
+    plot.addEventListener('pointermove', (e) => {
+      const { rssi } = state.live;
+      const i = Math.round(((e.clientX - plot.getBoundingClientRect().left - 4) / (plot.clientWidth - 10)) * 29);
+      const at = Math.max(0, Math.min(rssi.length - 1, i));
+      const ago = rssi.length - 1 - at;
+      showTip(e.clientX, e.clientY, `${String(rssi[at]).replace('-', '−')} dBm`, [], ago ? `${ago} samples ago` : 'now');
+    });
+    plot.addEventListener('pointerleave', hideTip);
+  }
+  plot.line.setAttribute('d', samples.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join(''));
+  plot.dot.setAttribute('cx', x(samples.length - 1));
+  plot.dot.setAttribute('cy', y(samples.at(-1)));
+  setText($('spark').lastElementChild, `Signal ${String(samples.at(-1)).replace('-', '−')} dBm, last ${samples.length} samples`);
+}
+
+function renderLatency() {
+  const list = state.live.latency;
+  $('latency').hidden = !list.length;
+  sync($('latency').tBodies[0], list, (l) => l.target, () => {
+    const tr = el('tr');
+    tr.append(el('td'), el('td'), el('td'), el('td'));
+    return tr;
+  }, (tr, l) => {
+    const place = l.target === '1.1.1.1' ? '1.1.1.1' : `Gateway ${l.target}`;
+    [place, ms(l.avg_ms), ms(l.jitter_ms), or(l.loss_pct, (p) => `${fixed(p)}%`)].forEach((text, i) => setText(tr.cells[i], text));
+  });
+}
+
+function renderTest() {
+  const { test } = state.live;
+  setText($('test'), test.running ? 'Stop' : 'Test internet speed');
+  const out = $('result');
+  out.className = '';
+  if (test.running) {
+    const label = test.phase === 'upload' ? 'Upload' : 'Download';
+    return setText(out, test.phase ? `${label} ${mbps(test.mbps)}…` : 'Connecting…');
+  }
+  if (test.error) {
+    out.className = 'warn';
+    return setText(out, test.error === 'cancelled' ? 'Stopped.' : `Test failed: ${test.error}.`);
+  }
+  if (!test.result) return;
+  const { down_mbps, up_mbps, bytes } = test.result;
+  const key = `${down_mbps}/${up_mbps}`;
+  if (out.shown === key && out.firstElementChild) return;
+  out.shown = key;
+  out.replaceChildren('Measured ', el('b', '', `↓ ${mbps(down_mbps)}`), '  ', el('b', '', `↑ ${mbps(up_mbps)}`), ` using ${fixed(bytes / 1e6)} MB. `);
+  if (!test.via_wifi) out.append(el('span', '', 'This PC sent it over another adapter, so it is not your Wi-Fi speed.'));
+}
