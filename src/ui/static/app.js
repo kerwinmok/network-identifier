@@ -65,3 +65,41 @@ function widthText(n) {
 }
 
 const send = (path) => fetch(path, { method: 'POST', headers: { 'X-Wifi-Identifier': '1' } }).catch(() => {});
+
+// ---- tooltip -------------------------------------------------------------
+
+/** Shows rows of [label, value] near a point, with an optional heading and note. */
+function showTip(x, y, title, rows, note) {
+  const tip = $('tip');
+  tip.replaceChildren();
+  if (title) tip.append(el('b', '', title));
+  for (const [label, value] of rows) {
+    const row = el('div');
+    row.append(el('span', '', label), el('b', '', value));
+    tip.append(row);
+  }
+  if (note) tip.append(el('p', '', note));
+  tip.hidden = false;
+  const box = tip.getBoundingClientRect();
+  tip.style.left = `${Math.max(4, Math.min(x + 14, innerWidth - box.width - 8))}px`;
+  tip.style.top = `${y + 16 + box.height > innerHeight ? Math.max(4, y - box.height - 10) : y + 16}px`;
+}
+const hideTip = () => { $('tip').hidden = true; };
+
+/** Attaches a tooltip to hover and keyboard focus. `content` returns showTip's last arguments. */
+function tipOn(node, content) {
+  node.addEventListener('pointermove', (e) => showTip(e.clientX, e.clientY, ...content()));
+  node.addEventListener('focus', () => {
+    const box = node.getBoundingClientRect();
+    showTip(box.left, box.bottom - 10, ...content());
+  });
+  node.addEventListener('pointerleave', hideTip);
+  node.addEventListener('blur', hideTip);
+}
+
+function scoreTip(n) {
+  const rows = n.score.parts.map((p) => [p.name, p.points == null ? 'not advertised' : `${fixed(p.points, 1)} / ${p.max}`]);
+  if (n.score.weak_signal != null) rows.push(['Weak signal', `× ${fixed(n.score.weak_signal, 2)}`]);
+  const partial = n.score.parts.some((p) => p.points == null);
+  return [`Score ${n.score.total} / 100`, rows, partial ? 'Scaled to the parts that are known.' : ''];
+}
