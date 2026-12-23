@@ -6,6 +6,7 @@ pub mod oui;
 pub mod phy;
 pub mod recommend;
 pub mod rf;
+pub mod scanner;
 pub mod score;
 pub mod security;
 
@@ -64,7 +65,14 @@ impl Network {
     /// Returns `None` for frequencies outside the Wi-Fi bands.
     pub fn new(seen: Sighting, e: &Elements) -> Option<Network> {
         let band = Band::of(seen.freq)?;
-        let layout = phy::layout(e, band, seen.freq);
+        // Beacons leak into neighbouring channels, so the channel the AP names wins
+        // over the one the radio happened to be tuned to.
+        let named = match band {
+            Band::Ghz6 => e.he_op.and_then(|op| op.primary6),
+            _ => e.ht_op.map(|op| op.primary).or(e.ds_channel),
+        };
+        let freq = named.and_then(|ch| channel::freq_of(band, ch.into())).unwrap_or(seen.freq);
+        let layout = phy::layout(e, band, freq);
         let radio = phy::describe(e, band, layout.width);
         let ssid = e.ssid.as_deref().filter(|s| !s.is_empty()).unwrap_or(seen.ssid);
         let vendor = oui::vendor(seen.mac);
@@ -79,8 +87,8 @@ impl Network {
             rssi_estimated: false,
             quality: seen.quality.unwrap_or_else(|| quality(seen.rssi)),
             band,
-            channel: channel::channel_of(seen.freq)?,
-            freq: seen.freq,
+            channel: channel::channel_of(freq)?,
+            freq,
             layout: Some(layout),
             standard: Some(radio.standard),
             streams: radio.streams,
@@ -183,6 +191,13 @@ mod tests {
         assert!(
             Network::new(Sighting { freq: 60_480, ..Default::default() }, &Elements::default()).is_none()
         );
+    }
+
+    #[test]
+    fn trusts_the_channel_the_ap_names() {
+        let e = ie::parse(&[3, 1, 6]);
+        let seen = Sighting { freq: 2432, rssi: -70, ..Default::default() }; // heard while on ch 5
+        assert_eq!(Network::new(seen, &e).unwrap().channel, 6);
     }
 
     #[test]
