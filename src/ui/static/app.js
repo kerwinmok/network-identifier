@@ -431,3 +431,68 @@ function probe(box, e) {
   const lines = here.slice(0, 8).map((r) => [`${r.names[0]}${r.names.length > 1 ? ` +${r.names.length - 1}` : ''}`, `${dbm(r.n)}, ch ${r.n.channel}, ${widthText(r.n)}`]);
   showTip(e.clientX, e.clientY, `${Math.round(at)} MHz`, lines, here.length > 8 ? `and ${here.length - 8} more` : here.length ? '' : 'Nothing heard here');
 }
+
+function updateBand(box, spec) {
+  const { plot, axis, curves, labels, pick } = box.parts;
+  const size = plot.clientWidth || 300;
+  const scale = (freq) => PLOT.left + ((freq - spec.lo) / (spec.hi - spec.lo)) * (size - PLOT.left - 4);
+  scale.invert = (x) => spec.lo + ((x - PLOT.left) / (size - PLOT.left - 4)) * (spec.hi - spec.lo);
+  box.scale = scale;
+  box.radios = radiosIn(spec.band);
+  const [title, text] = box.children;
+  setText(title, `${spec.band} GHz`);
+  const best = state.scan.channels.find((c) => c.band === spec.band);
+  const near = best && (best.neighbours ? `${best.neighbours} neighbor${best.neighbours > 1 ? 's' : ''}` : 'clear');
+  setText(text, best ? `Best: ch ${best.channel} (${best.width} MHz), ${near}${best.dfs ? ', shared with radar' : ''}` : 'Nothing heard, or not supported by this adapter');
+  text.title = text.textContent;
+  if (axis.size !== size) {
+    axis.size = size;
+    axis.replaceChildren();
+    for (const level of [-50, -70, -90]) {
+      const label = svg('text', { x: 0, y: levelY(level) + 3.5 });
+      label.textContent = String(level).replace('-', '−');
+      axis.append(svg('line', { class: 'grid', x1: PLOT.left, x2: size, y1: levelY(level), y2: levelY(level) }), label);
+    }
+    for (const channel of size < 230 && spec.few ? spec.few : spec.ticks) {
+      const tick = svg('text', { x: scale(spec.base + channel * 5), y: PLOT.height - 6, 'text-anchor': 'middle' });
+      tick.textContent = channel;
+      axis.append(tick);
+    }
+  }
+  sync(curves, box.radios, (r) => r.id, () => svg('path'), (path, r) => {
+    path.setAttribute('class', r.active || r.id === state.selected ? 'curve on' : 'curve');
+    path.setAttribute('d', curve(r.n, scale));
+  });
+  labelRadios(labels, box.radios, scale, size);
+  const at = best && scale(spec.base + best.channel * 5);
+  pick.setAttribute('d', best ? `M${at - 4} ${PLOT.floor + 7}L${at} ${PLOT.floor + 1}L${at + 4} ${PLOT.floor + 7}Z` : '');
+}
+
+/** Names the strongest radios and skips any label that would touch another. */
+function labelRadios(group, radios, scale, size) {
+  const placed = [];
+  const chosen = [];
+  for (const r of [...radios].reverse()) {
+    const text = r.names[0].length > 18 ? `${r.names[0].slice(0, 17)}…` : r.names[0];
+    const half = text.length * 2.9 + 4;
+    const [lo, hi] = spansOf(r.n)[0];
+    const x = Math.min(size - half, Math.max(PLOT.left + half, scale((lo + hi) / 2)));
+    const y = levelY(r.n.rssi) - 4;
+    if (placed.some((p) => Math.abs(p.x - x) < p.half + half && Math.abs(p.y - y) < 13)) continue;
+    placed.push({ x, y, half });
+    chosen.push({ id: r.id, text, x, y });
+  }
+  sync(group, chosen, (c) => c.id, () => svg('text', { class: 'name', 'text-anchor': 'middle' }), (node, c) => {
+    node.setAttribute('x', c.x);
+    node.setAttribute('y', c.y);
+    setText(node, c.text);
+  });
+}
+
+function renderSpectrum() {
+  if (!state.scan) return;
+  // a 6 GHz panel only earns its space once something is heard there
+  const bands = BANDS.filter((b) => b.band !== '6' || state.scan.networks.some((n) => n.band === '6'));
+  sync($('spectrum'), bands, (b) => b.band, createBand, () => {});
+  for (const spec of bands) updateBand($('spectrum').nodes.get(spec.band), spec);
+}
