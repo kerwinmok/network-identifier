@@ -94,7 +94,7 @@ function renderRadar() {
 /** Names the nearest dots, and selected ones first, wherever the text fits. */
 function labelDots(group, points, { w, x, y, radius }) {
   const placed = points.map((d) => ({ left: d.x - 6, right: d.x + 6, y: d.y }));
-  placed.push({ left: x - 12, right: x + 12, y: y + 10 });
+  placed.push({ left: x - 6, right: x + 6, y }, { left: x - 12, right: x + 12, y: y + 10 });
   for (const meters of RINGS) placed.push({ left: x - 16, right: x + 16, y: y - reach(meters, radius) });
   const first = (d) => (d.active || d.id === state.selected ? 0 : 1);
   const chosen = [];
