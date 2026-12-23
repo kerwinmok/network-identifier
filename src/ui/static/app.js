@@ -194,3 +194,129 @@ function rows() {
   }
   return list;
 }
+
+function toggle(key, n) {
+  if (!state.open.delete(key)) state.open.add(key);
+  state.selected = n.radio;
+  renderTable();
+  renderSpectrum();
+}
+
+function createRow(item) {
+  const tr = el('tr', item.detail ? 'detail' : item.child ? 'child' : '');
+  if (item.detail) {
+    const td = el('td');
+    td.colSpan = COLUMNS.length;
+    const copy = el('button', '', 'Copy row');
+    copy.addEventListener('click', () => copyRow(tr.item.n, copy));
+    td.append(el('dl', 'more'), copy);
+    tr.append(td);
+    return tr;
+  }
+  tr.cells_ = {};
+  for (const [id] of COLUMNS) {
+    const td = (tr.cells_[id] = el('td', NUMERIC.has(id) ? 'num' : ''));
+    tr.append(td);
+  }
+  const c = tr.cells_;
+  const label = el('div', 'ssid');
+  tr.expand = el('button');
+  tr.title_ = el('b');
+  tr.tags = el('span', 'ssid');
+  label.append(tr.expand, tr.title_, tr.tags);
+  c.ssid.append(label);
+  c.mac.className = 'mac';
+  const meter = el('span', 'meter');
+  tr.fill = el('i');
+  tr.level = el('span');
+  meter.append(tr.fill);
+  c.rssi.append(meter, tr.level);
+  tr.lock = el('span');
+  c.security.append(tr.lock);
+  c.score.tabIndex = 0;
+  tipOn(c.score, () => scoreTip(tr.item.n));
+  tr.addEventListener('click', () => toggle(tr.item.key, tr.item.n));
+  return tr;
+}
+
+function tagsFor({ n, several, count, child }) {
+  const tags = [];
+  if (n.active) tags.push('Connected');
+  if (several) tags.push(`${count} APs`);
+  if (n.wifi_direct) tags.push('Direct');
+  if (n.mlo) tags.push('MLO');
+  if (n.saved && !n.active && !child) tags.push('Saved');
+  return tags;
+}
+
+function updateRow(tr, item) {
+  tr.item = item;
+  const { n } = item;
+  if (item.detail) return updateDetail(tr, n);
+  const c = tr.cells_;
+  tr.classList.toggle('on', n.active);
+  setText(tr.expand, item.open ? '▾' : '▸');
+  tr.expand.setAttribute('aria-expanded', String(Boolean(item.open)));
+  tr.expand.setAttribute('aria-label', `Details for ${name(n)}`);
+  setText(tr.title_, name(n));
+  tr.title_.title = name(n);
+  sync(tr.tags, tagsFor(item), (t) => t, (t) => el('span', t === 'Connected' ? 'tag live' : 'tag', t), () => {});
+  setText(c.mac, n.bssid);
+  setText(c.vendor, vendor(n));
+  tr.fill.style.width = `${n.quality}%`;
+  setText(tr.level, `${dbm(n)} · ${n.quality}%`);
+  setText(c.distance, distance(n.distance_m));
+  setText(c.channel, `${n.channel} · ${n.band} GHz · ${n.freq}`);
+  setText(c.width, widthText(n));
+  setText(c.standard, n.standard || DASH);
+  setText(c.streams, or(n.streams, (s) => `${s}×${s}`));
+  setText(c.phy, or(n.max_rate, (r) => fixed(r)));
+  setText(c.rate, or(n.expected_rate, (r) => fixed(r)));
+  setText(c.aps, `${n.co_channel} / ${n.overlapping}`);
+  setText(c.load, or(n.load, (l) => `${fixed(l.utilization)}% / ${l.stations}`));
+  const { strength, label } = n.security;
+  setText(tr.lock, strength === 'open' || strength === 'weak' ? `⚠ ${label}` : label);
+  tr.lock.className = strength === 'open' || strength === 'weak' ? strength : '';
+  setText(c.score, String(n.score.total));
+}
+
+function updateDetail(tr, n) {
+  const yes = (flag, text) => (flag ? text : null);
+  const roaming = [yes(n.roaming.k, '802.11k'), yes(n.roaming.v, '802.11v'), yes(n.roaming.r, '802.11r')].filter(Boolean);
+  const facts = [
+    ['Primary', `${n.freq} MHz`],
+    ['Center', n.layout ? [n.layout.center, n.layout.second].filter(Boolean).join(' + ') + ' MHz' : DASH],
+    ['Top MCS', or(n.mcs, String)],
+    ['Max PHY rate', mbps(n.max_rate)],
+    ['Est. rate', mbps(n.expected_rate)],
+    ['Channel in use', or(n.load, (l) => `${fixed(l.utilization, 1)}%`)],
+    ['Devices', or(n.load, (l) => String(l.stations))],
+    ['BSS color', or(n.bss_color, String)],
+    ['Beacon every', or(n.beacon_interval, (tu) => `${fixed(tu * 1.024)} ms`)],
+    ['Country', n.country || DASH],
+    ['Roaming', roaming.join(', ') || DASH],
+    ['Multi-link (Wi-Fi 7)', n.mlo ? 'Yes' : DASH],
+  ];
+  if (n.vendor_inferred) facts.push(['Vendor', `${n.vendor}, inferred from a derived MAC`]);
+  const list = tr.querySelector('dl');
+  sync(list, facts, (f) => f[0], ([label]) => {
+    const pair = el('div');
+    pair.append(el('dt', '', label), el('dd'));
+    return pair;
+  }, (pair, [, value]) => setText(pair.lastChild, value));
+}
+
+function renderTable() {
+  if (!state.scan) return;
+  for (const th of $('networks').tHead.rows[0].cells) {
+    if (th.dataset.id === state.sort) th.setAttribute('aria-sort', state.down ? 'descending' : 'ascending');
+    else th.removeAttribute('aria-sort');
+  }
+  const list = rows();
+  sync($('networks').tBodies[0], list, (item) => item.key, createRow, updateRow);
+  const total = state.scan.networks.length;
+  const shown = state.scan.networks.filter(visible).length;
+  setText($('count'), shown === total ? `${total} access points` : `${shown} of ${total} access points`);
+  $('empty').hidden = list.length > 0;
+  setText($('empty'), total ? 'No networks match these filters.' : 'No networks heard yet. Try Rescan, or move closer to an access point.');
+}
