@@ -33,6 +33,8 @@ pub struct Elements {
     pub he_op: Option<HeOp>,
     pub eht: Option<PhyCaps>,
     pub eht_op: Option<WideOp>,
+    /// Wi-Fi Direct device (printer, TV, camera) rather than a network to join.
+    pub p2p: bool,
     /// Advertises Wi-Fi 7 multi-link operation.
     pub mlo: bool,
 }
@@ -126,6 +128,7 @@ pub fn parse(ies: &[u8]) -> Elements {
             191 => e.vht = vht_caps(b),
             192 => e.vht_op = wide_op(b, 0),
             221 if b.starts_with(&[0x00, 0x50, 0xf2, 0x01]) => e.wpa = rsn(&b[4..], OUI_MICROSOFT),
+            221 if b.starts_with(&[0x50, 0x6f, 0x9a, 0x09]) => e.p2p = true,
             255 if b.first() == Some(&108) => eht = Some(&b[1..]),
             255 => extension(&mut e, b),
             _ => {}
@@ -363,6 +366,8 @@ mod tests {
                 .concat(),
         );
         assert_eq!(e.wpa.unwrap().akms, vec![2]);
+        assert!(!e.p2p);
+        assert!(parse(&ie(221, &[0x50, 0x6f, 0x9a, 0x09, 2, 2, 0, 0])).p2p);
         assert_eq!(e.roaming, Roaming { k: true, v: true, r: true });
     }
 
