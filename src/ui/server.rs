@@ -168,3 +168,55 @@ fn stream_events(out: &mut TcpStream, shared: &Shared) -> io::Result<()> {
         out.flush()?;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_requests() {
+        let raw = "POST /api/interval?s=9 HTTP/1.1\r\nHost: 127.0.0.1:80\r\nX-Wifi-Identifier: 1\r\n\r\n";
+        let request = read_request(raw.as_bytes()).unwrap();
+        assert_eq!((request.method.as_str(), request.path.as_str()), ("POST", "/api/interval"));
+        assert_eq!((request.query.as_str(), request.trusted), ("s=9", true));
+        assert_eq!(read_request("GET / HTTP/1.1\r\nHost: x".as_bytes()), None);
+        assert_eq!(read_request(format!("GET /{} HTTP/1.1\r\n", "a".repeat(9000)).as_bytes()), None);
+    }
+
+    #[test]
+    fn accepts_only_loopback_names() {
+        assert!(local_host("127.0.0.1:8080", 8080));
+        assert!(local_host("localhost:8080", 8080));
+        assert!(!local_host("evil.example:8080", 8080));
+        assert!(!local_host("127.0.0.1:9", 8080));
+        assert!(!local_host("", 8080));
+    }
+
+    fn exchange(request: &str) -> (String, Arc<Shared>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let shared = Arc::new(Shared::new(5, true));
+        let server = shared.clone();
+        std::thread::spawn(move || serve(listener, server));
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream.write_all(request.replace("PORT", &port.to_string()).as_bytes()).unwrap();
+        let mut text = String::new();
+        stream.read_to_string(&mut text).unwrap();
+        (text, shared)
+    }
+
+    #[test]
+    fn serves_the_page_and_guards_commands() {
+        let (page, _) = exchange("GET / HTTP/1.1\r\nHost: 127.0.0.1:PORT\r\n\r\n");
+        assert!(page.starts_with("HTTP/1.1 200") && page.contains("Content-Security-Policy"));
+        let (rebound, _) = exchange("GET / HTTP/1.1\r\nHost: evil.example:PORT\r\n\r\n");
+        assert!(rebound.starts_with("HTTP/1.1 403"));
+        let (forged, shared) = exchange("POST /api/interval?s=9 HTTP/1.1\r\nHost: 127.0.0.1:PORT\r\n\r\n");
+        assert!(forged.starts_with("HTTP/1.1 403"));
+        assert_eq!(shared.lock().live.interval, 5);
+        let ours = "POST /api/interval?s=9 HTTP/1.1\r\nHost: 127.0.0.1:PORT\r\nX-Wifi-Identifier: 1\r\n\r\n";
+        let (accepted, shared) = exchange(ours);
+        assert!(accepted.starts_with("HTTP/1.1 200"));
+        assert_eq!(shared.lock().live.interval, 9);
+    }
+}
