@@ -5,6 +5,7 @@ pub mod ie;
 pub mod oui;
 pub mod phy;
 pub mod rf;
+pub mod score;
 pub mod security;
 
 use channel::Band;
