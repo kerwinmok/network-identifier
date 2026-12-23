@@ -158,3 +158,82 @@ pub fn parse_link(text: &str) -> Option<Link> {
     }
     connected.then_some(link)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NETWORKS: &str = r"
+Interface name : Wi-Fi
+There are 2 networks currently visible.
+
+SSID 1 : home: upstairs
+    Network type            : Infrastructure
+    Authentication          : WPA2-Personal
+    Encryption              : CCMP
+    BSSID 1                 : 04:18:d6:00:00:01
+         Signal             : 80%
+         Radio type         : 802.11ax
+         Band               : 5 GHz
+         Channel            : 36
+         Bss Load:
+             Connected Stations:         3
+             Channel Utilization:        51 (20 %)
+             Medium Available Capacity:  29375 (940000 us/s)
+         Basic rates (Mbps) : 6 12 24
+    BSSID 2                 : 04:18:d6:00:00:02
+         Signal             : 40%
+         Radio type         : 802.11ax
+         Band               : 6 GHz
+         Channel            : 37
+
+SSID 2 :
+    Network type            : Infrastructure
+    Authentication          : Open
+    Encryption              : None
+    BSSID 1                 : 02:00:00:00:00:03
+         Signal             : 10%
+         Radio type         : 802.11n
+         Channel            : 11
+";
+
+    #[test]
+    fn parses_networks_with_several_bssids() {
+        let nets = parse_networks(NETWORKS);
+        assert_eq!(nets.len(), 3);
+        let n = &nets[0];
+        assert_eq!((n.ssid.as_str(), n.channel, n.band), ("home: upstairs", 36, Band::Ghz5));
+        assert_eq!((n.quality, n.rssi, n.rssi_estimated), (80, -60, true));
+        assert_eq!(n.security.label, "WPA2-PSK");
+        assert_eq!(n.load.map(|l| (l.stations, l.utilization.round())), Some((3, 20.0)));
+        assert_eq!((nets[1].freq, nets[1].standard), (6135, Some(Standard::Wifi6e)));
+        assert_eq!((nets[2].hidden, nets[2].channel, nets[2].security.label), (true, 11, "Open"));
+    }
+
+    #[test]
+    fn leaves_what_netsh_hides_unknown() {
+        let n = &parse_networks(NETWORKS)[0];
+        assert_eq!((n.layout, n.streams, n.max_rate), (None, None, None));
+        assert_eq!(parse_networks(NETWORKS)[2].load, None);
+        assert!(parse_networks("").is_empty());
+    }
+
+    #[test]
+    fn parses_the_active_link() {
+        let text = "    Name                   : Wi-Fi\n    State                  : connected\n    SSID                   : lab\n    AP BSSID               : 04:18:D6:00:00:01\n    Receive rate (Mbps)    : 1201\n    Transmit rate (Mbps)   : 960.7\n    Signal                 : 91%\n    Rssi                   : -52\n";
+        let link = parse_link(text).unwrap();
+        assert_eq!(link.bssid.as_deref(), Some("04:18:d6:00:00:01"));
+        assert_eq!((link.rx_rate, link.tx_rate), (Some(1201.0), Some(960.7)));
+        assert_eq!((link.quality, link.rssi), (Some(91), Some(-52)));
+        assert_eq!(parse_link("    State                  : disconnected\n"), None);
+    }
+
+    #[test]
+    fn explains_why_there_is_no_data() {
+        let denied = "Network shell commands need location permission to access WLAN information.";
+        assert_eq!(diagnose(denied), Some(ScanError::LocationDenied));
+        let none = "There is no wireless interface on the system.";
+        assert_eq!(diagnose(none), Some(ScanError::NoAdapter));
+        assert_eq!(diagnose(NETWORKS), None);
+    }
+}
