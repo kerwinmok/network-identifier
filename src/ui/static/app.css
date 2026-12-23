@@ -116,3 +116,49 @@ svg .name { fill: var(--text); paint-order: stroke; stroke: var(--surface); stro
 #result { color: var(--muted); }
 #result b { color: var(--text); font-size: 14px; white-space: nowrap; }
 #result.warn { color: var(--warn); }
+
+.list { flex: 1; min-height: 180px; display: flex; flex-direction: column; background: var(--surface); border-radius: 8px; }
+.filters { display: flex; align-items: center; gap: 10px; padding: 8px 12px; }
+#search { width: 250px; }
+.bands { display: flex; }
+.bands button { border-radius: 0; margin-left: -1px; }
+.bands button:first-child { border-radius: 5px 0 0 5px; margin-left: 0; }
+.bands button:last-child { border-radius: 0 5px 5px 0; }
+.bands button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); position: relative; }
+#count { margin-left: auto; color: var(--muted); }
+
+.scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; }
+#empty { padding: 24px 12px; color: var(--muted); }
+#networks { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+#networks th, #networks td { padding: 0 6px; height: 26px; text-align: left; white-space: nowrap; }
+#networks thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); box-shadow: inset 0 -1px var(--line); padding: 0; }
+#networks thead button { width: 100%; padding: 0 6px; border: 0; border-radius: 0; font-weight: 600; color: var(--muted); text-align: inherit; }
+#networks thead [aria-sort] button { color: var(--text); }
+#networks .num { text-align: right; }
+#networks tr > :first-child { padding-left: 12px; }
+#networks thead tr > :first-child { padding-left: 6px; }
+#networks tbody tr { cursor: pointer; }
+#networks tbody tr:hover { background: var(--raised); }
+#networks tbody td { border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
+#networks tr.child td:first-child { padding-left: 32px; }
+#networks tr.on td:first-child { box-shadow: inset 3px 0 var(--focus); }
+#networks tr.detail { cursor: default; background: var(--raised); }
+#networks tr.detail td { height: auto; padding: 8px 12px 8px 32px; white-space: normal; }
+
+.ssid { display: flex; align-items: center; gap: 5px; max-width: 270px; }
+.ssid button { flex: none; width: 18px; height: 18px; padding: 0; border: 0; background: none; color: var(--muted); font-size: 15px; line-height: 1; }
+.ssid b { overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.ssid i { font-weight: 400; color: var(--muted); }
+.tag { flex: none; padding: 0 5px; border-radius: 4px; font-size: 11px; background: var(--raised); color: var(--muted); }
+.tag.live { background: var(--accent-soft); color: var(--text); }
+tr:hover .tag { background: var(--surface); }
+.mac { color: var(--muted); font-family: "Cascadia Mono", Consolas, ui-monospace, monospace; font-size: 11.5px; }
+.meter { display: inline-block; vertical-align: middle; width: 34px; height: 6px; margin-right: 6px; border-radius: 3px; background: var(--accent-soft); }
+.meter i { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+.weak, .open { padding: 1px 6px; border-radius: 4px; }
+.weak { background: var(--warn-soft); color: var(--warn); }
+.open { background: var(--bad-soft); color: var(--bad); }
+.more { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 3px 18px; }
+.more dt { display: inline; color: var(--muted); }
+.more dd { display: inline; margin-left: 6px; }
+.detail button { margin-top: 7px; }
