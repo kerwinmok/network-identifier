@@ -139,3 +139,22 @@ pub fn security(auth: &str, cipher: &str) -> Security {
         _ => Security::new("Unknown", Good),
     }
 }
+
+/// Parses `netsh wlan show interfaces`; `None` unless connected.
+pub fn parse_link(text: &str) -> Option<Link> {
+    let mut link = Link::default();
+    let mut connected = false;
+    for (key, value) in text.lines().filter_map(field) {
+        match key {
+            "State" => connected = value == "connected",
+            "SSID" => link.ssid = value.into(),
+            "BSSID" | "AP BSSID" => link.bssid = parse_mac(value).map(super::mac_text),
+            "Receive rate (Mbps)" => link.rx_rate = value.parse().ok(),
+            "Transmit rate (Mbps)" => link.tx_rate = value.parse().ok(),
+            "Signal" => link.quality = value.trim_end_matches('%').trim().parse().ok(),
+            "Rssi" => link.rssi = value.parse().ok(),
+            _ => {}
+        }
+    }
+    connected.then_some(link)
+}
