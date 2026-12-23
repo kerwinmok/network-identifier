@@ -1,5 +1,6 @@
 //! Windows backend: Native Wi-Fi API first, `netsh` when that is not available.
 
+mod adapter;
 mod wlanapi;
 
 use super::scanner::{Adapter, Link, ScanError, Scanner, dedupe, mark_active};
@@ -44,7 +45,10 @@ impl Scanner for WindowsScanner {
     }
 
     fn adapter(&mut self) -> Option<Adapter> {
-        None
+        let api = self.api.as_ref()?;
+        let interface = api.interface().ok()?;
+        let phys = api.phy_types(&interface.InterfaceGuid).unwrap_or_default();
+        Some(Adapter { phy: adapter::phy_label(&phys), ..adapter::details(&interface.InterfaceGuid) })
     }
 }
 
