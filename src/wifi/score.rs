@@ -116,3 +116,58 @@ pub fn winners(ranked: &[Ranked]) -> Winners {
         best: ranked.first().map(id),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wifi::testing::ap;
+
+    fn ranked(nets: Vec<Network>) -> Vec<Ranked> {
+        let radios = rf::radios(&nets);
+        rank(nets, &radios)
+    }
+
+    #[test]
+    fn breakdown_adds_up_to_the_total() {
+        let s = score(&ap(1, -50, 5180, 80), 1.0);
+        let sum: f64 = s.parts.iter().filter_map(|p| p.points).sum();
+        assert_eq!(s.parts.iter().map(|p| p.max).sum::<f64>(), 100.0);
+        assert_eq!((s.total, s.weak_signal), (sum.round() as u8, None));
+        assert!(s.total > 80, "{}", s.total);
+    }
+
+    #[test]
+    fn unknown_inputs_are_left_out_not_zeroed() {
+        let known = score(&ap(1, -50, 5180, 20), 1.0);
+        let mut n = ap(1, -50, 5180, 20);
+        (n.layout, n.max_rate) = (None, None);
+        let unknown = score(&n, 1.0);
+        assert_eq!(unknown.parts[2].points, None);
+        assert!(unknown.total > known.total);
+    }
+
+    #[test]
+    fn weak_signals_cannot_win_on_paper_specs() {
+        let list = ranked(vec![ap(1, -90, 6105, 320), ap(2, -55, 2437, 20)]);
+        assert_eq!(list[0].net.ssid, "net2");
+        assert_eq!(list[1].score.weak_signal, Some(0.25));
+    }
+
+    #[test]
+    fn congestion_and_security_lower_the_score() {
+        let clear = score(&ap(1, -60, 5180, 80), 1.0).total;
+        assert!(score(&ap(1, -60, 5180, 80), 0.3).total < clear);
+        let mut open = ap(1, -60, 5180, 80);
+        open.security = crate::wifi::security::Security::new("Open", Strength::Open);
+        assert_eq!(score(&open, 1.0).total, clear - 10);
+    }
+
+    #[test]
+    fn picks_each_winner_on_its_own_terms() {
+        let list = ranked(vec![ap(1, -40, 2437, 20), ap(2, -58, 5180, 80), ap(3, -80, 6105, 320)]);
+        let bssid = |ssid: &str| list.iter().find(|r| r.net.ssid == ssid).map(|r| r.net.bssid.clone());
+        let w = winners(&list);
+        assert_eq!((w.closest, w.widest, w.best), (bssid("net1"), bssid("net3"), bssid("net2")));
+        assert_eq!(winners(&[]), Winners::default());
+    }
+}
