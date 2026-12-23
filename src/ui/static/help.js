@@ -67,11 +67,14 @@ function bindHelp(button, topic) {
   button.type = 'button';
   button.textContent = '?';
   button.setAttribute('aria-label', `What is ${title}? ${text} ${better}`);
-  tipOn(button, content);
+  const show = () => showTipBeside(button, ...content());
+  button.addEventListener('pointerenter', show);
+  button.addEventListener('focus', show);
+  button.addEventListener('pointerleave', hideTip);
+  button.addEventListener('blur', hideTip);
   button.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const box = button.getBoundingClientRect();
-    showTip(box.left, box.bottom - 10, ...content());
+    e.stopPropagation(); // the row underneath would open or close
+    show();
   });
   return button;
 }

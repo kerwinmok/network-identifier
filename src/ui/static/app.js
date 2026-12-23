@@ -68,8 +68,8 @@ const send = (path) => fetch(path, { method: 'POST', headers: { 'X-Wifi-Identifi
 
 // ---- tooltip -------------------------------------------------------------
 
-/** Shows rows of [label, value] near a point, with an optional heading, note and verdict. */
-function showTip(x, y, title, rows, note, better) {
+/** Fills the tooltip with rows of [label, value] and an optional heading, note and verdict. */
+function fillTip(title, rows, note, better) {
   const tip = $('tip');
   tip.replaceChildren();
   if (title) tip.append(el('b', '', title));
@@ -81,9 +81,29 @@ function showTip(x, y, title, rows, note, better) {
   if (note) tip.append(el('p', '', note));
   if (better) tip.append(el('p', 'better', better));
   tip.hidden = false;
-  const box = tip.getBoundingClientRect();
+  tip.style.left = '0'; // the old spot could squeeze the text and skew the measurement
+  return tip.getBoundingClientRect();
+}
+
+/** Shows a tooltip beside a point, usually the pointer. */
+function showTip(x, y, ...content) {
+  const tip = $('tip');
+  const box = fillTip(...content);
   tip.style.left = `${Math.max(4, Math.min(x + 14, innerWidth - box.width - 8))}px`;
   tip.style.top = `${y + 16 + box.height > innerHeight ? Math.max(4, y - box.height - 10) : y + 16}px`;
+}
+
+/** Shows a tooltip above a button's line, or below its card near the top of the page, so
+ *  it never covers the thing it explains. */
+function showTipBeside(button, ...content) {
+  const tip = $('tip');
+  const box = fillTip(...content);
+  const at = button.getBoundingClientRect();
+  const line = button.parentElement;
+  const above = line.getBoundingClientRect().top - box.height - 6;
+  const below = (button.closest('.card') || line).getBoundingClientRect().bottom + 6;
+  tip.style.left = `${Math.max(8, Math.min(at.left - 14, innerWidth - box.width - 8))}px`;
+  tip.style.top = `${above >= 8 ? above : Math.max(8, Math.min(below, innerHeight - box.height - 8))}px`;
 }
 const hideTip = () => { $('tip').hidden = true; };
 
@@ -473,7 +493,9 @@ function updateBand(box, spec) {
 function labelRadios(group, radios, scale, size) {
   const placed = [];
   const chosen = [];
+  const most = Math.max(3, Math.floor(size / 48));
   for (const r of [...radios].reverse()) {
+    if (chosen.length === most) break;
     const text = r.names[0].length > 18 ? `${r.names[0].slice(0, 17)}…` : r.names[0];
     const half = text.length * 2.9 + 4;
     const [lo, hi] = spansOf(r.n)[0];
