@@ -29,6 +29,8 @@ pub struct Elements {
     pub ht_op: Option<HtOp>,
     pub vht: Option<PhyCaps>,
     pub vht_op: Option<WideOp>,
+    pub he: Option<PhyCaps>,
+    pub he_op: Option<HeOp>,
 }
 
 /// Best modulation an AP advertises for one 802.11 generation.
@@ -76,6 +78,16 @@ pub struct Roaming {
 const OUI_IEEE: [u8; 3] = [0x00, 0x0f, 0xac];
 const OUI_MICROSOFT: [u8; 3] = [0x00, 0x50, 0xf2];
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HeOp {
+    /// 1-63, or `None` when the AP has colouring disabled.
+    pub bss_color: Option<u8>,
+    pub primary6: Option<u8>,
+    pub wide6: Option<WideOp>,
+    /// Some 5 GHz APs repeat the VHT operation triplet here.
+    pub vht: Option<WideOp>,
+}
+
 fn le16(b: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_le_bytes([*b.get(at)?, *b.get(at + 1)?]))
 }
@@ -108,10 +120,21 @@ pub fn parse(ies: &[u8]) -> Elements {
             191 => e.vht = vht_caps(b),
             192 => e.vht_op = wide_op(b, 0),
             221 if b.starts_with(&[0x00, 0x50, 0xf2, 0x01]) => e.wpa = rsn(&b[4..], OUI_MICROSOFT),
+            255 => extension(&mut e, b),
             _ => {}
         }
     }
     e
+}
+
+/// Element 255 carries a second ID in its first body byte.
+fn extension(e: &mut Elements, b: &[u8]) {
+    let Some((id, b)) = b.split_first() else { return };
+    match id {
+        35 => e.he = he_caps(b),
+        36 => e.he_op = he_op(b),
+        _ => {}
+    }
 }
 
 fn max_rate(so_far: Option<f64>, b: &[u8]) -> Option<f64> {
@@ -179,6 +202,40 @@ fn vht_caps(b: &[u8]) -> Option<PhyCaps> {
 
 fn wide_op(b: &[u8], at: usize) -> Option<WideOp> {
     Some(WideOp { code: *b.get(at)?, segment0: *b.get(at + 1)?, segment1: *b.get(at + 2)? })
+}
+
+/// MAC caps(6) PHY caps(11), then receive/transmit MCS maps per width class.
+fn he_caps(b: &[u8]) -> Option<PhyCaps> {
+    const MCS: [u8; 3] = [7, 9, 11];
+    let supports160 = b.get(6)? & 0x08 != 0;
+    let best = nss_map(le16(b, 17)?, MCS);
+    let at160 = supports160.then(|| le16(b, 21)).flatten();
+    Some(PhyCaps {
+        streams: best.map(|x| x.0),
+        mcs: best.map(|x| x.1),
+        at160: at160.and_then(|map| nss_map(map, MCS)),
+    })
+}
+
+/// Parameters(3) colour(1) basic MCS(2), then optional blocks flagged in the parameters.
+fn he_op(b: &[u8]) -> Option<HeOp> {
+    let (has_vht, has_cohosted, has_6ghz) = (b.get(1)? & 0x40, b.get(1)? & 0x80, b.get(2)? & 0x02);
+    let color = *b.get(3)?;
+    let mut op =
+        HeOp { bss_color: Some(color & 0x3f).filter(|&c| c != 0 && color & 0x80 == 0), ..Default::default() };
+    let mut at = 6;
+    if has_vht != 0 {
+        op.vht = wide_op(b, at);
+        at += 3;
+    }
+    if has_cohosted != 0 {
+        at += 1;
+    }
+    if has_6ghz != 0 {
+        op.primary6 = b.get(at).copied();
+        op.wide6 = wide_op(b, at + 1).map(|w| WideOp { code: w.code & 0x03, ..w });
+    }
+    Some(op)
 }
 
 /// Decodes the VHT/HE "two bits per stream" map into (streams, highest MCS).
@@ -284,5 +341,36 @@ mod tests {
         let e = parse(&[ie(191, &caps), ie(192, &[1, 42, 50, 0, 0])].concat());
         assert_eq!(e.vht, Some(PhyCaps { streams: Some(3), mcs: Some(9), at160: None }));
         assert_eq!(e.vht_op, Some(WideOp { code: 1, segment0: 42, segment1: 50 }));
+    }
+
+    fn he_caps_body(phy0: u8, map80: u16, map160: u16) -> Vec<u8> {
+        let mut b = vec![35];
+        b.extend([0; 6]);
+        b.push(phy0);
+        b.extend([0; 10]);
+        [map80, map80, map160, map160].iter().for_each(|m| b.extend(m.to_le_bytes()));
+        b
+    }
+
+    #[test]
+    fn reads_wifi6_elements() {
+        // four streams MCS 11 up to 80 MHz, two streams MCS 9 at 160 MHz
+        let e = parse(&ie(255, &he_caps_body(0x0c, 0xffaa, 0xfff5)));
+        assert_eq!(e.he, Some(PhyCaps { streams: Some(4), mcs: Some(11), at160: Some((2, 9)) }));
+        let e = parse(&ie(255, &he_caps_body(0x04, 0xfffa, 0)));
+        assert_eq!(e.he.unwrap().at160, None);
+    }
+
+    #[test]
+    fn reads_wifi6e_operation() {
+        // co-hosted and 6 GHz flags set, colour 12, channel 37 with a 160 MHz layout
+        let e = parse(&ie(255, &[36, 0, 0x80, 0x02, 12, 0xfc, 0xff, 9, 37, 0x07, 39, 47, 6]));
+        let op = e.he_op.unwrap();
+        assert_eq!((op.bss_color, op.primary6, op.vht), (Some(12), Some(37), None));
+        assert_eq!(op.wide6, Some(WideOp { code: 3, segment0: 39, segment1: 47 }));
+        // colouring disabled, embedded VHT info
+        let op = parse(&ie(255, &[36, 0, 0x40, 0, 0x8c, 0xfc, 0xff, 1, 155, 0])).he_op.unwrap();
+        assert_eq!((op.bss_color, op.wide6), (None, None));
+        assert_eq!(op.vht, Some(WideOp { code: 1, segment0: 155, segment1: 0 }));
     }
 }
