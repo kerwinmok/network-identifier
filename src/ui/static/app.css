@@ -43,7 +43,7 @@ body {
   font: 12.5px/1.4 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
 }
 h1, h2, p, dl, dd, figure { margin: 0; }
-h2, h3 { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); }
+h2, h3 { display: flex; align-items: center; margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); }
 h3 { color: var(--text); }
 button, select, input { font: inherit; color: inherit; }
 button, select, input[type="search"] {
@@ -93,12 +93,11 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; 
 .key { margin-top: 4px; font-size: 11.5px; color: var(--muted); }
 
 .help {
-  display: inline-grid; place-content: center; width: 14px; height: 14px; padding: 0; vertical-align: 1px;
-  border: 1px solid var(--muted); border-radius: 50%; background: none;
-  color: var(--muted); font-size: 9.5px; font-weight: 600; line-height: 1; cursor: help;
+  flex: none; display: inline-grid; place-content: center; width: 15px; height: 15px; margin-left: 6px; padding: 0;
+  border: 0; border-radius: 50%; background: color-mix(in srgb, var(--muted) 24%, transparent);
+  color: var(--muted); font-size: 10px; font-weight: 700; line-height: 1; cursor: help;
 }
-#networks .help { width: 12px; height: 12px; font-size: 8.5px; }
-.help:hover, .help:focus-visible { background: var(--accent); border-color: var(--accent); color: #fff; }
+.help:hover, .help:focus-visible { background: var(--accent); color: #fff; }
 
 #radar { display: block; width: 100%; height: 190px; margin-top: 3px; cursor: pointer; }
 #radar .grid { fill: none; }
@@ -135,7 +134,8 @@ svg .name { fill: var(--text); paint-order: stroke; stroke: var(--surface); stro
 #latency th, #latency td { padding: 0 0 0 10px; text-align: right; font-weight: 400; white-space: nowrap; }
 #latency thead th { color: var(--muted); }
 #latency tr > :first-child { text-align: left; padding-left: 0; }
-.speed { display: flex; gap: 10px; align-items: center; margin-top: auto; }
+.speed { display: flex; gap: 8px; align-items: center; margin-top: auto; }
+.speed .help { margin-left: 0; }
 #result { color: var(--muted); }
 #result b { color: var(--text); font-size: 14px; white-space: nowrap; }
 #result.warn { color: var(--warn); }
@@ -155,7 +155,7 @@ svg .name { fill: var(--text); paint-order: stroke; stroke: var(--surface); stro
 #networks { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
 #networks th, #networks td { padding: 0 6px; height: 26px; text-align: left; white-space: nowrap; }
 #networks thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); box-shadow: inset 0 -1px var(--line); padding: 0; }
-#networks thead div { display: flex; align-items: center; gap: 3px; padding: 0 6px; }
+#networks thead div { display: flex; align-items: center; padding: 0 6px; }
 #networks thead .num div { justify-content: flex-end; }
 #networks thead button:not(.help) { padding: 0; border: 0; border-radius: 0; font-weight: 600; color: var(--muted); }
 #networks thead [aria-sort] button:not(.help) { color: var(--text); }
@@ -183,13 +183,14 @@ tr:hover .tag { background: var(--surface); }
 .weak, .open { padding: 1px 6px; border-radius: 4px; }
 .weak { background: var(--warn-soft); color: var(--warn); }
 .open { background: var(--bad-soft); color: var(--bad); }
-.more { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 3px 18px; }
-.more dt { display: inline; color: var(--muted); }
-.more dd { display: inline; margin: 0 6px; }
-.detail button { margin-top: 7px; }
+.more { display: grid; align-items: start; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 3px 18px; }
+.more div { display: flex; align-items: center; min-height: 20px; }
+.more dt { flex: none; color: var(--muted); }
+.more dd { margin-left: 6px; }
+.detail button:not(.help) { margin-top: 7px; }
 
 #tip {
-  position: fixed; z-index: 9; max-width: 300px; padding: 7px 10px; pointer-events: none;
+  position: fixed; z-index: 9; max-width: 350px; padding: 7px 10px; pointer-events: none;
   background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
   box-shadow: 0 4px 14px rgb(0 0 0 / 0.18); font-variant-numeric: tabular-nums;
 }
