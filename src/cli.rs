@@ -1,0 +1,116 @@
+//! Terminal output: a table for people, JSON for scripts.
+
+use crate::args::{Args, Mode};
+use crate::snapshot::{self, Snapshot};
+use crate::speedtest::throughput::{self, Config, Phase};
+use crate::wifi::scanner::{ScanError, platform};
+use crate::wifi::score::Ranked;
+use std::fmt::Write as _;
+use std::io::{IsTerminal, Write as _};
+use std::time::Duration;
+
+/// Prints without panicking when the reader (say, `head`) has already quit.
+fn print(text: &str) {
+    let mut out = std::io::stdout();
+    if out.write_all(text.as_bytes()).and_then(|()| out.flush()).is_err() {
+        std::process::exit(0);
+    }
+}
+
+/// Scans once, or forever with `--watch`. Returns whether the last scan worked.
+pub fn scan(args: &Args) -> bool {
+    let mut scanner = platform();
+    let clear = args.watch && args.mode == Mode::Table && std::io::stdout().is_terminal();
+    loop {
+        let snapshot = snapshot::take(scanner.as_mut());
+        let text = match (args.mode, args.watch) {
+            (Mode::Json, true) => serde_json::to_string(&snapshot).unwrap_or_default() + "\n",
+            (Mode::Json, false) => serde_json::to_string_pretty(&snapshot).unwrap_or_default() + "\n",
+            _ => table(&snapshot, args.band.as_deref()),
+        };
+        // home and clear, so a refreshed table replaces the old one
+        print(&if clear { format!("\x1b[H\x1b[2J{text}") } else { text });
+        if let Some(message) = &snapshot.message {
+            eprintln!("{message}");
+            if snapshot.error == Some(ScanError::LocationDenied) {
+                eprintln!("Run `wifi-identifier --location-settings` to open the right page.");
+            }
+        }
+        if !args.watch {
+            return snapshot.error.is_none();
+        }
+        std::thread::sleep(Duration::from_secs(args.interval));
+    }
+}
+
+fn or<T>(value: Option<T>, format: impl Fn(T) -> String) -> String {
+    value.map_or("—".into(), format)
+}
+
+fn cells(r: &Ranked) -> [String; 15] {
+    let n = &r.net;
+    let name = if n.hidden { "(hidden)" } else { &n.ssid };
+    let short: String = name.chars().take(24).collect();
+    let tilde = if n.rssi_estimated { "~" } else { "" };
+    let standard = or(n.standard, |s| <&str>::from(s).split(" (").next().unwrap_or_default().to_string());
+    [
+        format!("{}{short}", if n.active { "* " } else { "  " }),
+        n.bssid.clone(),
+        or(n.vendor, |v| format!("{}{v}", if n.vendor_inferred { "~" } else { "" })),
+        format!("{tilde}{} dBm", n.rssi),
+        format!("{:.0} m", r.distance_m.max(1.0)),
+        n.band.label().into(),
+        n.channel.to_string(),
+        or(n.layout, |l| if l.second.is_some() { "80+80".into() } else { l.width.to_string() }),
+        standard,
+        or(n.streams, |s| format!("{s}x{s}")),
+        or(n.max_rate, |r| format!("{r:.0}")),
+        or(r.expected_rate, |r| format!("{r:.0}")),
+        format!("{}/{}", r.co_channel, r.overlapping),
+        or(n.load, |l| format!("{:.0}%", l.utilization)),
+        format!("{:<16} {:>5}", n.security.label, r.score.total),
+    ]
+}
+
+const HEAD: [&str; 15] = [
+    "  SSID",
+    "BSSID",
+    "Vendor",
+    "Signal",
+    "Est.",
+    "GHz",
+    "Ch",
+    "MHz",
+    "Standard",
+    "MIMO",
+    "Max PHY",
+    "Est. Mbps",
+    "Co/adj",
+    "Load",
+    "Security         Score",
+];
+/// Columns that read better right-aligned.
+const RIGHT: [bool; 15] =
+    [false, false, false, true, true, true, true, true, false, true, true, true, true, true, false];
+
+fn table(s: &Snapshot, band: Option<&str>) -> String {
+    let mut out = String::new();
+    let shown: Vec<&Ranked> =
+        s.networks.iter().filter(|r| band.is_none_or(|b| r.net.band.label() == b)).collect();
+    summary(&mut out, s);
+    let rows: Vec<[String; 15]> = shown.iter().map(|r| cells(r)).collect();
+    let head = HEAD.map(String::from);
+    let width = |i: usize| rows.iter().chain([&head]).map(|r| r[i].chars().count()).max().unwrap_or(0);
+    let widths: [usize; 15] = std::array::from_fn(width);
+    for row in [&head].into_iter().chain(&rows) {
+        let line: Vec<String> = (0..15)
+            .map(|i| match RIGHT[i] {
+                true => format!("{:>w$}", row[i], w = widths[i]),
+                false => format!("{:<w$}", row[i], w = widths[i]),
+            })
+            .collect();
+        let _ = writeln!(out, "{}", line.join("  ").trim_end());
+    }
+    let _ = writeln!(out, "\n{} access points via {} in {} ms", shown.len(), s.backend, s.scan_ms);
+    out
+}
