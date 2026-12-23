@@ -248,3 +248,97 @@ pub fn parse_link(text: &str) -> Option<Link> {
     link.quality = link.rssi.map(crate::wifi::quality);
     Some(link)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wifi::phy::{Layout, Standard};
+
+    const SCAN: &str = "BSS 04:18:d6:00:00:01(on wlan0) -- associated
+\tfreq: 5180.0
+\tbeacon interval: 100 TUs
+\tcapability: ESS Privacy SpectrumMgmt (0x0111)
+\tsignal: -45.00 dBm
+\tlast seen: 120 ms ago
+\tSSID: caf\\xc3\\xa9
+\tSupported rates: 6.0* 9.0 12.0* 18.0 24.0* 36.0 48.0 54.0
+\tCountry: CA\tEnvironment: Indoor/Outdoor
+\tBSS Load:
+\t\t * station count: 3
+\t\t * channel utilisation: 51/255
+\tRSN:\t * Version: 1
+\t\t * Group cipher: CCMP
+\t\t * Pairwise ciphers: CCMP
+\t\t * Authentication suites: PSK SAE
+\t\t * Capabilities: 16-PTKSA-RC 1-GTKSA-RC MFP-capable (0x0080)
+\tHT capabilities:
+\t\tHT RX MCS rate indexes supported: 0-15
+\tHT operation:
+\t\t * primary channel: 36
+\t\t * secondary channel offset: above
+\tVHT capabilities:
+\t\tVHT RX MCS set:
+\t\t\t1 streams: MCS 0-9
+\t\t\t2 streams: MCS 0-9
+\t\t\t3 streams: not supported
+\tVHT operation:
+\t\t * channel width: 1 (80 MHz)
+\t\t * center freq segment 1: 42
+\t\t * center freq segment 2: 0
+\tHE capabilities:
+\t\tHE RX MCS and NSS set <= 80 MHz
+\t\t\t1 streams: MCS 0-11
+\t\t\t2 streams: MCS 0-11
+\t\t\t3 streams: not supported
+BSS 04:18:d6:00:00:02(on wlan0)
+\tfreq: 5975
+\tcapability: ESS Privacy (0x0011)
+\tsignal: -61.50 dBm
+\tSSID:
+\tUnknown Extension ID (36): 00 00 02 0c fc ff 05 02 07 00 06
+\tHE capabilities:
+\t\tHE RX MCS and NSS set <= 80 MHz
+\t\t\t1 streams: MCS 0-9
+\tEHT capabilities:
+\t\tEHT bw <= 80 MHz, max NSS for MCS 0-9: Rx=4, Tx=4
+\t\tEHT bw <= 80 MHz, max NSS for MCS 12-13: Rx=4, Tx=4
+";
+
+    #[test]
+    fn parses_a_full_wifi6_entry() {
+        let nets = parse_scan(SCAN);
+        assert_eq!(nets.len(), 2);
+        let n = &nets[0];
+        assert_eq!((n.ssid.as_str(), n.rssi, n.channel), ("caf\u{e9}", -45, 36));
+        assert_eq!(n.layout, Some(Layout::new(80, 5210)));
+        assert_eq!((n.standard, n.streams, n.mcs), (Some(Standard::Wifi6), Some(2), Some(11)));
+        assert_eq!(n.load.map(|l| (l.stations, l.utilization.round())), Some((3, 20.0)));
+        assert_eq!((n.security.label, n.country.as_deref()), ("WPA2/WPA3", Some("CA")));
+        assert_eq!(n.beacon_interval, Some(100));
+    }
+
+    #[test]
+    fn decodes_elements_iw_prints_as_raw_bytes() {
+        let n = &parse_scan(SCAN)[1];
+        assert_eq!((n.hidden, n.rssi, n.channel, n.bss_color), (true, -62, 5, Some(12)));
+        assert_eq!(n.layout, Some(Layout::new(80, 5985)));
+        assert_eq!((n.standard, n.streams, n.mcs), (Some(Standard::Wifi7), Some(4), Some(13)));
+    }
+
+    #[test]
+    fn six_ghz_width_stays_unknown_when_not_reported() {
+        let text =
+            "BSS 04:18:d6:00:00:02(on wlan0)\n\tfreq: 5975\n\tsignal: -60.00 dBm\n\tEHT capabilities:\n";
+        let n = &parse_scan(text)[0];
+        assert_eq!((n.layout, n.standard, n.max_rate), (None, Some(Standard::Wifi7), None));
+    }
+
+    #[test]
+    fn parses_the_link() {
+        let text = "Connected to 04:18:d6:00:00:01 (on wlan0)\n\tSSID: lab\n\tfreq: 5180\n\tsignal: -52 dBm\n\trx bitrate: 1200.9 MBit/s 80MHz HE-MCS 11 HE-NSS 2\n\ttx bitrate: 960.7 MBit/s\n";
+        let link = parse_link(text).unwrap();
+        assert_eq!((link.ssid.as_str(), link.rssi, link.quality), ("lab", Some(-52), Some(96)));
+        assert_eq!((link.rx_rate, link.tx_rate), (Some(1200.9), Some(960.7)));
+        assert_eq!(parse_link("Not connected.\n"), None);
+    }
+}
