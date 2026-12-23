@@ -122,3 +122,49 @@ fn handle(stream: TcpStream, port: u16, shared: &Arc<Shared>) -> io::Result<()> 
         _ => reply(&mut out, "404 Not Found", "text/plain", "not found"),
     }
 }
+
+fn command(path: &str, query: &str, shared: &Arc<Shared>) -> bool {
+    match path {
+        "/api/scan" => shared.update(|s| s.scan_requested = true),
+        "/api/auto" => shared.update(|s| s.live.auto = query == "on=1"),
+        "/api/interval" => {
+            let seconds = query.strip_prefix("s=").and_then(|s| s.parse::<u64>().ok());
+            let Some(seconds) = seconds.filter(|s| (2..=300).contains(s)) else { return false };
+            shared.update(|s| s.live.interval = seconds);
+        }
+        "/api/test/start" => workers::start_test(shared),
+        "/api/test/stop" => shared.cancel_test.store(true, SeqCst),
+        "/api/location" => super::open_location_settings(),
+        _ => return false,
+    }
+    true
+}
+
+/// Pushes `scan` and `live` events until the browser goes away or the app quits.
+fn stream_events(out: &mut TcpStream, shared: &Shared) -> io::Result<()> {
+    write!(out, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n{HEADERS}\r\n")?;
+    let (mut scan_seen, mut live_seen) = (0, 0);
+    loop {
+        let mut state = shared.lock();
+        if state.scan_seq == scan_seen && state.live_seq == live_seen {
+            state = shared.wait(state, Duration::from_secs(1));
+        }
+        if state.quit {
+            return Ok(());
+        }
+        let scan = (state.scan_seq != scan_seen).then(|| state.scan.clone());
+        let live = (state.live_seq != live_seen).then(|| serde_json::to_string(&state.live));
+        (scan_seen, live_seen) = (state.scan_seq, state.live_seq);
+        drop(state); // never hold the lock while a slow browser reads
+        if let Some(Ok(json)) = &live {
+            write!(out, "event: live\ndata: {json}\n\n")?;
+        }
+        if let Some(json) = &scan {
+            write!(out, "event: scan\ndata: {json}\n\n")?;
+        }
+        if live.is_none() && scan.is_none() {
+            write!(out, ": still here\n\n")?; // also how a closed window gets noticed
+        }
+        out.flush()?;
+    }
+}
