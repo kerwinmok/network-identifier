@@ -67,6 +67,16 @@ pub trait Scanner: Send {
     fn adapter(&mut self) -> Option<Adapter>;
 }
 
+/// The backend for this operating system.
+pub fn platform() -> Box<dyn Scanner> {
+    #[cfg(windows)]
+    return Box::new(super::windows::WindowsScanner::new());
+    #[cfg(target_os = "linux")]
+    return Box::new(super::linux::LinuxScanner::new());
+    #[cfg(not(any(windows, target_os = "linux")))]
+    compile_error!("only Windows and Linux are supported");
+}
+
 pub fn subnet_mask(prefix: u8) -> String {
     let bits = u32::MAX.checked_shl(32 - u32::from(prefix.min(32))).unwrap_or(0);
     std::net::Ipv4Addr::from(bits).to_string()
