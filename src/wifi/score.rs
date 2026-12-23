@@ -66,6 +66,8 @@ pub fn score(n: &Network, free_airtime: f64) -> Score {
 /// A network with everything derived from comparing it to its neighbours.
 #[derive(Clone, Debug, Serialize)]
 pub struct Ranked {
+    /// Unique per entry; a few APs reuse one BSSID on both bands.
+    pub id: String,
     #[serde(flatten)]
     pub net: Network,
     pub distance_m: f64,
@@ -81,8 +83,9 @@ pub fn rank(networks: Vec<Network>, radios: &[Radio]) -> Vec<Ranked> {
         .into_iter()
         .map(|net| {
             let c: Congestion = rf::congestion(&net, radios);
-            let free = rf::free_airtime(&net, c);
+            let free = rf::free_airtime(&net, radios, c);
             Ranked {
+                id: format!("{}-{}", net.bssid, net.freq),
                 distance_m: rf::distance_m(net.rssi, net.freq),
                 co_channel: c.co_channel,
                 overlapping: c.overlapping,
@@ -96,7 +99,7 @@ pub fn rank(networks: Vec<Network>, radios: &[Radio]) -> Vec<Ranked> {
     ranked
 }
 
-/// BSSIDs of the headline picks.
+/// Entry IDs of the headline picks.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Winners {
     pub closest: Option<String>,
@@ -104,16 +107,17 @@ pub struct Winners {
     pub best: Option<String>,
 }
 
+/// Wi-Fi Direct devices are skipped: a printer next to you is not a network to join.
 pub fn winners(ranked: &[Ranked]) -> Winners {
-    let id = |r: &Ranked| r.net.bssid.clone();
+    let id = |r: &Ranked| r.id.clone();
+    let joinable = || ranked.iter().filter(|r| !r.net.wifi_direct);
     Winners {
-        closest: ranked.iter().max_by_key(|r| r.net.rssi).map(id),
-        widest: ranked
-            .iter()
+        closest: joinable().max_by_key(|r| r.net.rssi).map(id),
+        widest: joinable()
             .filter(|r| r.net.layout.is_some())
             .max_by_key(|r| (r.net.layout.map(|l| l.width), r.net.standard, r.net.band, r.net.rssi))
             .map(id),
-        best: ranked.first().map(id),
+        best: joinable().next().map(id),
     }
 }
 
@@ -165,9 +169,13 @@ mod tests {
     #[test]
     fn picks_each_winner_on_its_own_terms() {
         let list = ranked(vec![ap(1, -40, 2437, 20), ap(2, -58, 5180, 80), ap(3, -80, 6105, 320)]);
-        let bssid = |ssid: &str| list.iter().find(|r| r.net.ssid == ssid).map(|r| r.net.bssid.clone());
+        let id = |ssid: &str| list.iter().find(|r| r.net.ssid == ssid).map(|r| r.id.clone());
         let w = winners(&list);
-        assert_eq!((w.closest, w.widest, w.best), (bssid("net1"), bssid("net3"), bssid("net2")));
+        assert_eq!((w.closest, w.widest, w.best), (id("net1"), id("net3"), id("net2")));
+        let mut printer = ap(4, -30, 5180, 80);
+        printer.wifi_direct = true;
+        let list = ranked(vec![printer, ap(1, -70, 2437, 20)]);
+        assert_eq!(winners(&list).closest.as_ref(), Some(&list[1].id));
         assert_eq!(winners(&[]), Winners::default());
     }
 }

@@ -27,6 +27,8 @@ pub struct Radio {
     pub spans: Vec<Span>,
     /// 0 for barely audible up to 1 for strong.
     pub weight: f64,
+    /// Channel utilization from whichever SSID on this radio reports it.
+    pub utilization: Option<f32>,
 }
 
 type RadioKey = ([u8; 5], u32);
@@ -52,8 +54,10 @@ pub fn radios(networks: &[Network]) -> Vec<Radio> {
             freq: n.freq,
             spans: spans(n),
             weight,
+            utilization: None,
         });
         radio.weight = radio.weight.max(weight);
+        radio.utilization = radio.utilization.or(n.load.map(|l| l.utilization));
     }
     found.into_values().collect()
 }
@@ -90,11 +94,12 @@ pub fn congestion(n: &Network, radios: &[Radio]) -> Congestion {
     c
 }
 
-/// Share of airtime likely to be free: the AP's own BSS Load report when it sends
+/// Share of airtime likely to be free: the radio's own BSS Load report when it sends
 /// one, otherwise a guess from neighbours.
-pub fn free_airtime(n: &Network, c: Congestion) -> f64 {
-    match n.load {
-        Some(load) => 1.0 - f64::from(load.utilization) / 100.0,
+pub fn free_airtime(n: &Network, radios: &[Radio], c: Congestion) -> f64 {
+    let key = radio_key(n);
+    match radios.iter().find(|r| r.key == key).and_then(|r| r.utilization) {
+        Some(utilization) => 1.0 - f64::from(utilization) / 100.0,
         None => 1.0 / (1.0 + 0.15 * c.pressure),
     }
 }
@@ -166,11 +171,13 @@ mod tests {
 
     #[test]
     fn advertised_load_beats_the_neighbour_guess() {
-        let mut n = ap(1, -50, 5180, 80);
+        // two SSIDs on one radio, only the second of which reports load
+        let mut nets = [ap(1, -50, 5180, 80), ap(1, -50, 5180, 80)];
+        nets[1].mac[5] = 1;
         let busy = Congestion { co_channel: 4, overlapping: 0, pressure: 4.0 };
-        assert!((free_airtime(&n, busy) - 0.625).abs() < 1e-9);
-        n.load = Some(BssLoad { stations: 3, utilization: 25.0 });
-        assert!((free_airtime(&n, busy) - 0.75).abs() < 1e-6);
+        assert!((free_airtime(&nets[0], &radios(&nets), busy) - 0.625).abs() < 1e-9);
+        nets[1].load = Some(BssLoad { stations: 3, utilization: 25.0 });
+        assert!((free_airtime(&nets[0], &radios(&nets), busy) - 0.75).abs() < 1e-6);
     }
 
     #[test]
