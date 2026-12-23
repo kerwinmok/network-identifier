@@ -16,6 +16,8 @@ The file is not code-signed, so Windows may show "Windows protected your PC". Ch
 - **Four highlights:** the closest access point, the strongest bandwidth, the best expected network, and the active connection.
 - **Network table:** one row per SSID that expands to each access point, with search, band filter and sorting. It covers signal, channel, width, Wi-Fi generation, MIMO, PHY rate, congestion, BSS load, security, vendor and a 0–100 score. Hover over a score to see how it was built.
 - **Channel chart:** every radio drawn across 2.4, 5 and 6 GHz, with a suggested channel per band.
+- **Radar:** access points placed by estimated distance from you. A Wi-Fi adapter cannot sense direction, so only the distance means something.
+- **Plain-word help:** hover over any `?` to see what a value means and whether higher or lower is better.
 - **Adapter panel:** driver, IP details, signal history, ping, jitter and loss to the gateway and 1.1.1.1, and an on-demand speed test.
 - **Export:** JSON, CSV or a copied row.
 

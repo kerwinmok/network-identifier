@@ -50,7 +50,7 @@ fn spawn(program: impl AsRef<std::ffi::OsStr>, args: &[&str]) -> bool {
 /// Prefers a chromeless Chromium window and falls back to the default browser.
 fn open_window(url: &str) {
     let app = format!("--app={url}");
-    let args = [app.as_str(), "--window-size=1280,860"];
+    let args = [app.as_str(), "--window-size=1360,900"];
     if !browsers().iter().any(|browser| spawn(browser, &args)) {
         let opener = if cfg!(windows) { "explorer.exe" } else { "xdg-open" };
         spawn(opener, &[url]);

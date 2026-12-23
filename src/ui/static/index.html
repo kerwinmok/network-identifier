@@ -7,6 +7,9 @@
 <link rel="icon" href="/icon.svg">
 <link rel="stylesheet" href="/app.css">
 <script src="/app.js" defer></script>
+<script src="/help.js" defer></script>
+<script src="/radar.js" defer></script>
+<script src="/start.js" defer></script>
 </head>
 <body>
 <header>
@@ -32,29 +35,39 @@
 
 <main>
   <section class="cards" aria-label="Highlights">
-    <button class="card" id="closest"><h2>Closest AP</h2><strong>—</strong><span></span><small></small></button>
-    <button class="card" id="widest"><h2>Strongest bandwidth</h2><strong>—</strong><span></span><small></small></button>
-    <button class="card" id="best"><h2>Fastest expected</h2><strong>—</strong><span></span><small></small></button>
-    <button class="card" id="active"><h2>Active connection</h2><strong>—</strong><span></span><small></small></button>
+    <div class="card" id="closest"><h2>Closest AP <button data-help="closest"></button></h2><button class="go"><strong>—</strong><span></span><small></small></button></div>
+    <div class="card" id="widest"><h2>Strongest bandwidth <button data-help="widest"></button></h2><button class="go"><strong>—</strong><span></span><small></small></button></div>
+    <div class="card" id="best"><h2>Fastest expected <button data-help="best"></button></h2><button class="go"><strong>—</strong><span></span><small></small></button></div>
+    <div class="card" id="active"><h2>Active connection <button data-help="active"></button></h2><button class="go"><strong>—</strong><span></span><small></small></button></div>
   </section>
 
   <section class="mid">
-    <div class="panel" id="spectrum" aria-label="Channel occupancy"></div>
+    <div class="panel">
+      <h2>Channels <button data-help="channels"></button></h2>
+      <div id="spectrum"></div>
+      <p class="key">Taller means a stronger signal. Overlap means sharing airtime, which slows both. ▲ marks the emptiest channel. Orange is your pick or connection.</p>
+    </div>
+    <div class="panel">
+      <h2>Radar <button data-help="radar"></button></h2>
+      <svg id="radar" role="img" aria-label="Access points by estimated distance. Direction is unknown."></svg>
+      <p class="key">Distance is estimated. Direction is unknown.</p>
+    </div>
     <div class="panel" id="adapter" aria-label="Adapter">
-      <h2>Adapter</h2>
+      <h2>Adapter <button data-help="adapter"></button></h2>
       <dl id="facts"></dl>
       <div class="probe">
         <figure id="spark" hidden>
           <svg role="img" aria-label="Signal over the last 30 samples"></svg>
-          <figcaption></figcaption>
+          <figcaption><span></span> <button data-help="spark"></button></figcaption>
         </figure>
         <table id="latency" hidden>
-          <thead><tr><th scope="col">Ping</th><th scope="col">Avg</th><th scope="col">Jitter</th><th scope="col">Loss</th></tr></thead>
+          <thead><tr><th scope="col">Ping <button data-help="ping"></button></th><th scope="col">Avg</th><th scope="col">Jitter <button data-help="jitter"></button></th><th scope="col">Loss <button data-help="loss"></button></th></tr></thead>
           <tbody></tbody>
         </table>
       </div>
       <div class="speed">
         <button id="test">Test internet speed</button>
+        <button data-help="speed"></button>
         <p id="result">Measured on this PC's own connection. Uses up to 140 MB.</p>
       </div>
     </div>

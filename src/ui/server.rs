@@ -13,7 +13,13 @@ const MAX_REQUEST: u64 = 8 * 1024;
 
 const PAGE: &str = include_str!("static/index.html");
 const STYLE: &str = include_str!("static/app.css");
-const SCRIPT: &str = include_str!("static/app.js");
+/// Loaded by the page in this order; `start.js` runs last.
+const SCRIPTS: [(&str, &str); 4] = [
+    ("/app.js", include_str!("static/app.js")),
+    ("/help.js", include_str!("static/help.js")),
+    ("/radar.js", include_str!("static/radar.js")),
+    ("/start.js", include_str!("static/start.js")),
+];
 const ICON: &str = include_str!("static/icon.svg");
 
 /// The page may load only its own files and talk only to this server.
@@ -106,13 +112,15 @@ fn handle(stream: TcpStream, port: u16, shared: &Arc<Shared>) -> io::Result<()> 
     match (request.method.as_str(), request.path.as_str()) {
         ("GET", "/") => reply(&mut out, ok, "text/html; charset=utf-8", PAGE),
         ("GET", "/app.css") => reply(&mut out, ok, "text/css; charset=utf-8", STYLE),
-        ("GET", "/app.js") => reply(&mut out, ok, "text/javascript; charset=utf-8", SCRIPT),
         ("GET", "/icon.svg") => reply(&mut out, ok, "image/svg+xml", ICON),
         ("GET", "/events") => {
             shared.client_joined();
             let result = stream_events(&mut out, shared);
             shared.client_left();
             result
+        }
+        ("GET", path) if let Some((_, script)) = SCRIPTS.iter().find(|(name, _)| *name == path) => {
+            reply(&mut out, ok, "text/javascript; charset=utf-8", script)
         }
         ("POST", _) if !request.trusted => reply(&mut out, "403 Forbidden", "text/plain", "missing header"),
         ("POST", path) => match command(path, &request.query, shared) {
@@ -210,6 +218,11 @@ mod tests {
     fn serves_the_page_and_guards_commands() {
         let (page, _) = exchange("GET / HTTP/1.1\r\nHost: 127.0.0.1:PORT\r\n\r\n");
         assert!(page.starts_with("HTTP/1.1 200") && page.contains("Content-Security-Policy"));
+        for (path, _) in SCRIPTS {
+            assert!(page.contains(&format!("src=\"{path}\"")), "{path} is not loaded");
+            let (script, _) = exchange(&format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:PORT\r\n\r\n"));
+            assert!(script.contains("text/javascript") && script.contains("'use strict'"), "{path}");
+        }
         let (rebound, _) = exchange("GET / HTTP/1.1\r\nHost: evil.example:PORT\r\n\r\n");
         assert!(rebound.starts_with("HTTP/1.1 403"));
         let (forged, shared) = exchange("POST /api/interval?s=9 HTTP/1.1\r\nHost: 127.0.0.1:PORT\r\n\r\n");

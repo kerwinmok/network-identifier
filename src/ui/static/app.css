@@ -43,7 +43,8 @@ body {
   font: 12.5px/1.4 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
 }
 h1, h2, p, dl, dd, figure { margin: 0; }
-h2 { font-size: 12px; font-weight: 600; color: var(--muted); }
+h2, h3 { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); }
+h3 { color: var(--text); }
 button, select, input { font: inherit; color: inherit; }
 button, select, input[type="search"] {
   height: 26px;
@@ -73,19 +74,41 @@ h1 { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight:
 main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 0 12px 12px; }
 
 .cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-.card {
-  display: grid; align-content: start; height: auto; min-height: 88px; padding: 8px 12px; gap: 1px;
-  text-align: left; border-color: transparent; border-radius: 8px;
-}
+.card { position: relative; min-height: 88px; padding: 8px 12px; background: var(--surface); border-radius: 8px; }
+.card:has(.go:hover) { background: var(--raised); }
+.card .help { position: relative; z-index: 1; }
+.go { display: grid; gap: 1px; width: 100%; height: auto; padding: 0; border: 0; background: none; text-align: left; }
+.go:hover { background: none; }
+/* the whole card is clickable, apart from its "?" */
+.go::after { content: ""; position: absolute; inset: 0; border-radius: 8px; }
 .card strong { font-size: 16px; font-weight: 650; }
 .card strong, .card span, .card small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card small { font-size: 12px; color: var(--muted); }
 #active small { white-space: normal; }
 
-.mid { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(330px, 1fr); gap: 8px; }
+.mid { display: grid; grid-template-columns: minmax(0, 1.75fr) 250px minmax(320px, 1fr); gap: 8px; }
 .panel { background: var(--surface); border-radius: 8px; padding: 8px 12px; min-width: 0; }
 
-#spectrum { display: flex; gap: 18px; }
+#spectrum { display: flex; gap: 18px; margin-top: 3px; }
+.key { margin-top: 4px; font-size: 11.5px; color: var(--muted); }
+
+.help {
+  display: inline-grid; place-content: center; width: 14px; height: 14px; padding: 0; vertical-align: 1px;
+  border: 1px solid var(--muted); border-radius: 50%; background: none;
+  color: var(--muted); font-size: 9.5px; font-weight: 600; line-height: 1; cursor: help;
+}
+#networks .help { width: 12px; height: 12px; font-size: 8.5px; }
+.help:hover, .help:focus-visible { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+#radar { display: block; width: 100%; height: 190px; margin-top: 3px; cursor: pointer; }
+#radar .grid { fill: none; }
+#radar .ring { paint-order: stroke; stroke: var(--surface); stroke-width: 4px; }
+#radar .dot, #radar .name { transition: transform 0.6s ease-out; }
+#radar .dot { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
+#radar .dot.on { fill: var(--focus); r: 6.5px; }
+#radar .you { fill: var(--text); }
+#radar .hint { fill: none; stroke: var(--focus); stroke-width: 1.5; }
+#radar .pulse { fill: none; stroke: var(--accent); stroke-width: 1.5; opacity: 0; }
 .band { flex: 1 1 0; min-width: 0; }
 .band.wide { flex-grow: 2; }
 .band p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -132,8 +155,10 @@ svg .name { fill: var(--text); paint-order: stroke; stroke: var(--surface); stro
 #networks { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
 #networks th, #networks td { padding: 0 6px; height: 26px; text-align: left; white-space: nowrap; }
 #networks thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); box-shadow: inset 0 -1px var(--line); padding: 0; }
-#networks thead button { width: 100%; padding: 0 6px; border: 0; border-radius: 0; font-weight: 600; color: var(--muted); text-align: inherit; }
-#networks thead [aria-sort] button { color: var(--text); }
+#networks thead div { display: flex; align-items: center; gap: 3px; padding: 0 6px; }
+#networks thead .num div { justify-content: flex-end; }
+#networks thead button:not(.help) { padding: 0; border: 0; border-radius: 0; font-weight: 600; color: var(--muted); }
+#networks thead [aria-sort] button:not(.help) { color: var(--text); }
 #networks .num { text-align: right; }
 #networks tr > :first-child { padding-left: 12px; }
 #networks thead tr > :first-child { padding-left: 6px; }
@@ -160,7 +185,7 @@ tr:hover .tag { background: var(--surface); }
 .open { background: var(--bad-soft); color: var(--bad); }
 .more { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 3px 18px; }
 .more dt { display: inline; color: var(--muted); }
-.more dd { display: inline; margin-left: 6px; }
+.more dd { display: inline; margin: 0 6px; }
 .detail button { margin-top: 7px; }
 
 #tip {
@@ -171,7 +196,11 @@ tr:hover .tag { background: var(--surface); }
 #tip div { display: flex; justify-content: space-between; gap: 16px; }
 #tip div span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #tip p { color: var(--muted); }
+#tip .better { margin-top: 4px; color: var(--text); font-weight: 600; }
 
+@media (prefers-reduced-motion: reduce) {
+  #radar .dot, #radar .name { transition: none; }
+}
 @media (max-width: 900px) {
   body { height: auto; }
   header { flex-wrap: wrap; }

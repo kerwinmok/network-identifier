@@ -68,8 +68,8 @@ const send = (path) => fetch(path, { method: 'POST', headers: { 'X-Wifi-Identifi
 
 // ---- tooltip -------------------------------------------------------------
 
-/** Shows rows of [label, value] near a point, with an optional heading and note. */
-function showTip(x, y, title, rows, note) {
+/** Shows rows of [label, value] near a point, with an optional heading, note and verdict. */
+function showTip(x, y, title, rows, note, better) {
   const tip = $('tip');
   tip.replaceChildren();
   if (title) tip.append(el('b', '', title));
@@ -79,6 +79,7 @@ function showTip(x, y, title, rows, note) {
     tip.append(row);
   }
   if (note) tip.append(el('p', '', note));
+  if (better) tip.append(el('p', 'better', better));
   tip.hidden = false;
   const box = tip.getBoundingClientRect();
   tip.style.left = `${Math.max(4, Math.min(x + 14, innerWidth - box.width - 8))}px`;
@@ -110,8 +111,6 @@ const COLUMNS = [
   ['ssid', 'Network', (n) => name(n).toLowerCase(), false],
   ['score', 'Score', (n) => n.score.total, true],
   ['security', 'Security', (n) => ['open', 'weak', 'good', 'strong'].indexOf(n.security.strength), true],
-  ['mac', 'BSSID', (n) => n.bssid, false],
-  ['vendor', 'Vendor', (n) => n.vendor?.toLowerCase(), false],
   ['rssi', 'Signal', (n) => n.rssi, true],
   ['distance', 'Est. distance', (n) => n.distance_m, false],
   ['channel', 'Channel', (n) => n.freq, false],
@@ -120,19 +119,12 @@ const COLUMNS = [
   ['streams', 'MIMO', (n) => n.streams, true],
   ['phy', 'Max PHY', (n) => n.max_rate, true],
   ['rate', 'Est. rate', (n) => n.expected_rate, true],
-  ['aps', 'Co / overlap', (n) => n.co_channel + n.overlapping, false],
+  ['aps', 'Neighbors', (n) => n.co_channel + n.overlapping, false],
   ['load', 'Load', (n) => n.load?.utilization, false],
+  ['vendor', 'Vendor', (n) => n.vendor?.toLowerCase(), false],
+  ['mac', 'BSSID', (n) => n.bssid, false],
 ];
 const NUMERIC = new Set(['distance', 'width', 'streams', 'phy', 'rate', 'aps', 'load', 'score']);
-const HINTS = {
-  distance: 'Free-space estimate from signal strength. Walls make the real distance shorter.',
-  phy: 'Theoretical radio link ceiling, not internet speed.',
-  rate: 'Rough one-device throughput at this signal and channel load. Not a measurement.',
-  aps: 'Other radios on the same channel, and on channels that partly overlap.',
-  load: 'Airtime in use and connected devices (users), as reported by the access point.',
-  streams: 'Spatial streams the access point advertises.',
-};
-
 function buildHead() {
   for (const [id, label, , descending] of COLUMNS) {
     const th = el('th', NUMERIC.has(id) ? 'num' : '');
@@ -144,8 +136,9 @@ function buildHead() {
       state.sort = id;
       renderTable();
     });
-    if (HINTS[id]) tipOn(button, () => ['', [], HINTS[id]]);
-    th.append(button);
+    const cell = el('div');
+    cell.append(button, helpFor(id));
+    th.append(cell);
     $('networks').tHead.rows[0].append(th);
   }
 }
@@ -199,7 +192,7 @@ function toggle(key, n) {
   if (!state.open.delete(key)) state.open.add(key);
   state.selected = n.radio;
   renderTable();
-  renderSpectrum();
+  renderMaps();
 }
 
 function createRow(item) {
@@ -266,7 +259,7 @@ function updateRow(tr, item) {
   tr.fill.style.width = `${n.quality}%`;
   setText(tr.level, `${dbm(n)} · ${n.quality}%`);
   setText(c.distance, distance(n.distance_m));
-  setText(c.channel, `${n.channel} · ${n.band} GHz · ${n.freq}`);
+  setText(c.channel, `${n.channel} · ${n.band} GHz`);
   setText(c.width, widthText(n));
   setText(c.standard, n.standard || DASH);
   setText(c.streams, or(n.streams, (s) => `${s}×${s}`));
@@ -284,6 +277,7 @@ function updateDetail(tr, n) {
   const yes = (flag, text) => (flag ? text : null);
   const roaming = [yes(n.roaming.k, '802.11k'), yes(n.roaming.v, '802.11v'), yes(n.roaming.r, '802.11r')].filter(Boolean);
   const facts = [
+    ['Signal', `${dbm(n)}, ${rating(n.rssi)}`],
     ['Primary', `${n.freq} MHz`],
     ['Center', n.layout ? [n.layout.center, n.layout.second].filter(Boolean).join(' + ') + ' MHz' : DASH],
     ['Top MCS', or(n.mcs, String)],
@@ -302,8 +296,9 @@ function updateDetail(tr, n) {
   sync(list, facts, (f) => f[0], ([label]) => {
     const pair = el('div');
     pair.append(el('dt', '', label), el('dd'));
+    if (FACT_HELP[label]) pair.append(helpFor(FACT_HELP[label]));
     return pair;
-  }, (pair, [, value]) => setText(pair.lastChild, value));
+  }, (pair, [, value]) => setText(pair.children[1], value));
 }
 
 function renderTable() {
@@ -324,7 +319,7 @@ function renderTable() {
 // ---- summary cards -------------------------------------------------------
 
 function card(id, title, detail, small) {
-  const [, strong, span, note] = $(id).children;
+  const [strong, span, note] = $(id).lastElementChild.children;
   setText(strong, title);
   setText(span, detail);
   setText(note, small);
@@ -336,7 +331,7 @@ function renderCards() {
   const [closest, widest, best] = [find(winners.closest), find(winners.widest), find(winners.best)];
   const none = [DASH, 'Nothing heard yet', ''];
   const place = (n) => `${n.band} GHz channel ${n.channel}`;
-  card('closest', ...(closest ? [name(closest), `${dbm(closest)}, est. ${distance(closest.distance_m)}`, `${place(closest)}, line of sight`] : none));
+  card('closest', ...(closest ? [name(closest), `${dbm(closest)} (${rating(closest.rssi)})`, `Est. ${distance(closest.distance_m)}, ${place(closest)}`] : none));
   card('widest', ...(widest ? [name(widest), `${widthText(widest)}, ${widest.standard}`, `${place(widest)}, max PHY ${mbps(widest.max_rate)}`] : none));
   card('best', ...(best ? [name(best), `Score ${best.score.total} of 100, est. ${mbps(best.expected_rate)}`, `${place(best)}, not a measurement`] : none));
   for (const [id, n] of [['closest', closest], ['widest', widest], ['best', best]]) $(id).network = n;
@@ -363,7 +358,7 @@ function reveal(n) {
   state.open.add(key);
   state.selected = n.radio;
   renderTable();
-  renderSpectrum();
+  renderMaps();
   const nodes = $('networks').tBodies[0].nodes;
   (nodes.get(`child:${n.id}`) || nodes.get(key))?.scrollIntoView({ block: 'center' });
 }
@@ -415,7 +410,9 @@ function createBand({ band, wide }) {
   const plot = svg('svg', { role: 'img', 'aria-label': `${band} GHz access points by channel and signal` });
   box.parts = { plot, axis: svg('g'), curves: svg('g'), labels: svg('g'), pick: svg('path', { class: 'pick' }), cursor: svg('line', { class: 'cursor' }) };
   plot.append(...['axis', 'curves', 'labels', 'pick', 'cursor'].map((k) => box.parts[k]));
-  box.append(el('h2'), el('p'), plot);
+  const title = el('h3', '', `${band} GHz `);
+  title.append(helpFor(`band-${band}`));
+  box.append(title, el('p'), plot);
   plot.addEventListener('pointermove', (e) => probe(box, e));
   plot.addEventListener('pointerleave', () => { hideTip(); box.parts.cursor.setAttribute('visibility', 'hidden'); });
   box.parts.cursor.setAttribute('visibility', 'hidden');
@@ -428,8 +425,9 @@ function probe(box, e) {
   const here = box.radios.filter((r) => spansOf(r.n).some(([lo, hi]) => at >= lo && at <= hi)).reverse();
   const x = box.scale(at);
   for (const [k, v] of Object.entries({ x1: x, x2: x, y1: PLOT.top, y2: PLOT.floor, visibility: 'visible' })) box.parts.cursor.setAttribute(k, v);
-  const lines = here.slice(0, 8).map((r) => [`${r.names[0]}${r.names.length > 1 ? ` +${r.names.length - 1}` : ''}`, `${dbm(r.n)}, ch ${r.n.channel}, ${widthText(r.n)}`]);
-  showTip(e.clientX, e.clientY, `${Math.round(at)} MHz`, lines, here.length > 8 ? `and ${here.length - 8} more` : here.length ? '' : 'Nothing heard here');
+  const lines = here.slice(0, 8).map((r) => [`${r.names[0]}${r.names.length > 1 ? ` +${r.names.length - 1}` : ''}`, `${dbm(r.n)}, ${rating(r.n.rssi)}`]);
+  const crowd = here.length > 1 ? `${here.length} access points share this spot.` : here.length ? 'Only one access point here.' : 'Nothing heard here, so this spot is clear.';
+  showTip(e.clientX, e.clientY, `${Math.round(at)} MHz`, lines, crowd);
 }
 
 function updateBand(box, spec) {
@@ -439,8 +437,7 @@ function updateBand(box, spec) {
   scale.invert = (x) => spec.lo + ((x - PLOT.left) / (size - PLOT.left - 4)) * (spec.hi - spec.lo);
   box.scale = scale;
   box.radios = radiosIn(spec.band);
-  const [title, text] = box.children;
-  setText(title, `${spec.band} GHz`);
+  const text = box.children[1];
   const best = state.scan.channels.find((c) => c.band === spec.band);
   const near = best && (best.neighbours ? `${best.neighbours} neighbor${best.neighbours > 1 ? 's' : ''}` : 'clear');
   setText(text, best ? `Best: ch ${best.channel} (${best.width} MHz), ${near}${best.dfs ? ', shared with radar' : ''}` : 'Nothing heard, or not supported by this adapter');
@@ -448,10 +445,14 @@ function updateBand(box, spec) {
   if (axis.size !== size) {
     axis.size = size;
     axis.replaceChildren();
-    for (const level of [-50, -70, -90]) {
+    for (const [level, word] of [[-50, 'strong'], [-70, 'fair'], [-90, 'weak']]) {
       const label = svg('text', { x: 0, y: levelY(level) + 3.5 });
       label.textContent = String(level).replace('-', '−');
       axis.append(svg('line', { class: 'grid', x1: PLOT.left, x2: size, y1: levelY(level), y2: levelY(level) }), label);
+      if (size < 230) continue;
+      const meaning = svg('text', { x: size, y: levelY(level) - 3, 'text-anchor': 'end' });
+      meaning.textContent = word;
+      axis.append(meaning);
     }
     for (const channel of size < 230 && spec.few ? spec.few : spec.ticks) {
       const tick = svg('text', { x: scale(spec.base + channel * 5), y: PLOT.height - 6, 'text-anchor': 'middle' });
@@ -495,6 +496,12 @@ function renderSpectrum() {
   const bands = BANDS.filter((b) => b.band !== '6' || state.scan.networks.some((n) => n.band === '6'));
   sync($('spectrum'), bands, (b) => b.band, createBand, () => {});
   for (const spec of bands) updateBand($('spectrum').nodes.get(spec.band), spec);
+}
+
+/** Redraws both views that place access points in space. */
+function renderMaps() {
+  renderSpectrum();
+  renderRadar();
 }
 
 // ---- adapter -------------------------------------------------------------
@@ -546,7 +553,7 @@ function renderSpark() {
   plot.line.setAttribute('d', samples.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join(''));
   plot.dot.setAttribute('cx', x(samples.length - 1));
   plot.dot.setAttribute('cy', y(samples.at(-1)));
-  setText($('spark').lastElementChild, `Signal ${String(samples.at(-1)).replace('-', '−')} dBm, last ${samples.length} samples`);
+  setText($('spark').lastElementChild.firstElementChild, `Signal ${String(samples.at(-1)).replace('-', '−')} dBm, last ${samples.length} samples`);
 }
 
 function renderLatency() {
@@ -654,45 +661,3 @@ function showInterval(seconds) {
 function setTheme(theme) {
   document.documentElement.dataset.theme = theme;
 }
-
-function start() {
-  setTheme(localStorage.getItem('theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
-  buildHead();
-  $('theme').addEventListener('click', () => {
-    const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-    localStorage.setItem('theme', theme);
-    setTheme(theme);
-  });
-  $('scan').addEventListener('click', () => send('/api/scan'));
-  $('auto').addEventListener('change', (e) => send(`/api/auto?on=${e.target.checked ? 1 : 0}`));
-  $('interval').addEventListener('change', (e) => send(`/api/interval?s=${e.target.value}`));
-  $('test').addEventListener('click', () => send(state.live?.test.running ? '/api/test/stop' : '/api/test/start'));
-  $('location').addEventListener('click', () => send('/api/location'));
-  $('json').addEventListener('click', () => state.scan && download('wifi-scan.json', 'application/json', JSON.stringify(state.scan, null, 2)));
-  $('csv').addEventListener('click', () => state.scan && download('wifi-scan.csv', 'text/csv', toCsv()));
-  $('search').addEventListener('input', (e) => { state.query = e.target.value.trim().toLowerCase(); renderTable(); });
-  for (const b of document.querySelectorAll('.bands button')) {
-    b.addEventListener('click', () => { state.band = b.dataset.band; pressBand(); renderTable(); });
-  }
-  for (const id of ['closest', 'widest', 'best', 'active']) $(id).addEventListener('click', () => reveal($(id).network));
-  tipOn($('best'), () => ($('best').network ? scoreTip($('best').network) : ['', [], 'No network to score yet.']));
-  new ResizeObserver(renderSpectrum).observe($('spectrum'));
-  setInterval(renderStatus, 1000);
-
-  const events = new EventSource('/events');
-  events.onopen = () => { state.lost = false; renderStatus(); };
-  events.onerror = () => { state.lost = true; renderStatus(); };
-  events.addEventListener('scan', (e) => {
-    state.scan = JSON.parse(e.data);
-    renderBanner(); renderCards(); renderTable(); renderSpectrum(); renderAdapter(); renderStatus();
-    if (state.live) renderActive();
-  });
-  events.addEventListener('live', (e) => {
-    state.live = JSON.parse(e.data);
-    $('auto').checked = state.live.auto;
-    showInterval(state.live.interval);
-    renderActive(); renderAdapter(); renderSpark(); renderLatency(); renderTest(); renderStatus();
-  });
-}
-
-start();
