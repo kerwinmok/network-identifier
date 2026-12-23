@@ -103,3 +103,94 @@ function scoreTip(n) {
   const partial = n.score.parts.some((p) => p.points == null);
   return [`Score ${n.score.total} / 100`, rows, partial ? 'Scaled to the parts that are known.' : ''];
 }
+
+// ---- table ---------------------------------------------------------------
+
+const COLUMNS = [
+  ['ssid', 'Network', (n) => name(n).toLowerCase(), false],
+  ['score', 'Score', (n) => n.score.total, true],
+  ['security', 'Security', (n) => ['open', 'weak', 'good', 'strong'].indexOf(n.security.strength), true],
+  ['mac', 'BSSID', (n) => n.bssid, false],
+  ['vendor', 'Vendor', (n) => n.vendor?.toLowerCase(), false],
+  ['rssi', 'Signal', (n) => n.rssi, true],
+  ['distance', 'Est. distance', (n) => n.distance_m, false],
+  ['channel', 'Channel', (n) => n.freq, false],
+  ['width', 'Width', width, true],
+  ['standard', 'Standard', (n) => ['Leg', 'Wi-Fi 4', 'Wi-Fi 5', 'Wi-Fi 6 ', 'Wi-Fi 6E', 'Wi-Fi 7'].findIndex((s) => n.standard?.startsWith(s)), true],
+  ['streams', 'MIMO', (n) => n.streams, true],
+  ['phy', 'Max PHY', (n) => n.max_rate, true],
+  ['rate', 'Est. rate', (n) => n.expected_rate, true],
+  ['aps', 'Co / overlap', (n) => n.co_channel + n.overlapping, false],
+  ['load', 'Load', (n) => n.load?.utilization, false],
+];
+const NUMERIC = new Set(['distance', 'width', 'streams', 'phy', 'rate', 'aps', 'load', 'score']);
+const HINTS = {
+  distance: 'Free-space estimate from signal strength. Walls make the real distance shorter.',
+  phy: 'Theoretical radio link ceiling, not internet speed.',
+  rate: 'Rough one-device throughput at this signal and channel load. Not a measurement.',
+  aps: 'Other radios on the same channel, and on channels that partly overlap.',
+  load: 'Airtime in use and connected devices (users), as reported by the access point.',
+  streams: 'Spatial streams the access point advertises.',
+};
+
+function buildHead() {
+  for (const [id, label, , descending] of COLUMNS) {
+    const th = el('th', NUMERIC.has(id) ? 'num' : '');
+    th.scope = 'col';
+    th.dataset.id = id;
+    const button = el('button', '', label);
+    button.addEventListener('click', () => {
+      state.down = state.sort === id ? !state.down : descending;
+      state.sort = id;
+      renderTable();
+    });
+    if (HINTS[id]) tipOn(button, () => ['', [], HINTS[id]]);
+    th.append(button);
+    $('networks').tHead.rows[0].append(th);
+  }
+}
+
+function compare(a, b) {
+  const value = COLUMNS.find((c) => c[0] === state.sort)[2];
+  const [x, y] = [value(a), value(b)];
+  // unknown values sort last in both directions
+  if (x == null || y == null) return (x == null) - (y == null);
+  const order = x < y ? -1 : x > y ? 1 : 0;
+  return (state.down ? -order : order) || a.id.localeCompare(b.id);
+}
+
+function visible(n) {
+  if (state.band && n.band !== state.band) return false;
+  const text = `${n.ssid} ${n.bssid} ${n.vendor || ''}`.toLowerCase();
+  return text.includes(state.query);
+}
+
+/** One entry per SSID; hidden networks cannot be told apart, so each stands alone. */
+function grouped() {
+  const groups = new Map();
+  for (const n of state.scan.networks.filter(visible).sort(compare)) {
+    const key = n.hidden ? `id:${n.id}` : `ssid:${n.ssid}`;
+    if (!groups.has(key)) groups.set(key, { key, members: [] });
+    groups.get(key).members.push(n);
+  }
+  return [...groups.values()];
+}
+
+function rows() {
+  const list = [];
+  for (const { key, members } of grouped()) {
+    const lead = members.find((n) => n.active) || members[0];
+    const several = members.length > 1;
+    const open = state.open.has(key);
+    list.push({ key, n: lead, count: members.length, several, open });
+    if (!open) continue;
+    if (!several) list.push({ key: `more:${key}`, n: lead, detail: true });
+    for (const n of several ? members : []) {
+      const child = `child:${n.id}`;
+      const shown = state.open.has(child);
+      list.push({ key: child, n, child: true, open: shown });
+      if (shown) list.push({ key: `more:${child}`, n, detail: true });
+    }
+  }
+  return list;
+}
