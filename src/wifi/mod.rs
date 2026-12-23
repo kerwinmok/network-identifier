@@ -2,6 +2,7 @@
 
 pub mod channel;
 pub mod ie;
+pub mod netsh;
 pub mod oui;
 pub mod phy;
 pub mod recommend;
