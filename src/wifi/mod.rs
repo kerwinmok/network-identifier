@@ -2,6 +2,8 @@
 
 pub mod channel;
 pub mod ie;
+#[cfg(any(target_os = "linux", test))]
+pub mod linux;
 pub mod netsh;
 pub mod oui;
 pub mod phy;
@@ -76,8 +78,13 @@ impl Network {
             _ => e.ht_op.map(|op| op.primary).or(e.ds_channel),
         };
         let freq = named.and_then(|ch| channel::freq_of(band, ch.into())).unwrap_or(seen.freq);
-        let layout = phy::layout(e, band, freq);
-        let radio = phy::describe(e, band, layout.width);
+        // 6 GHz has no older element to fall back on, so a missing width is unknown, not 20 MHz
+        let known = band != Band::Ghz6 || e.eht_op.is_some() || e.he_op.is_some_and(|op| op.wide6.is_some());
+        let layout = known.then(|| phy::layout(e, band, freq));
+        let mut radio = phy::describe(e, band, layout.map_or(20, |l| l.width));
+        if layout.is_none() {
+            radio.max_rate = None;
+        }
         let ssid = e.ssid.as_deref().filter(|s| !s.is_empty()).unwrap_or(seen.ssid);
         let vendor = oui::vendor(seen.mac);
         Some(Network {
@@ -93,7 +100,7 @@ impl Network {
             band,
             channel: channel::channel_of(freq)?,
             freq,
-            layout: Some(layout),
+            layout,
             standard: Some(radio.standard),
             streams: radio.streams,
             mcs: radio.mcs,
