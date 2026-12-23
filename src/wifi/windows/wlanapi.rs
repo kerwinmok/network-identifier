@@ -177,3 +177,58 @@ impl Client {
         }
         Ok(out)
     }
+
+    /// SSIDs that have a saved profile on this PC.
+    pub fn saved_ssids(&self, interface: &GUID) -> Result<Vec<Vec<u8>>, ScanError> {
+        let mut list = null_mut();
+        // SAFETY: valid handle, GUID and out-pointer
+        check(unsafe { WlanGetAvailableNetworkList(self.handle, interface, 0, null(), &mut list) })?;
+        let list = Buffer(list);
+        // SAFETY: the API reports how many entries follow the header
+        let all = unsafe {
+            std::slice::from_raw_parts(
+                (&raw const (*list.0).Network).cast::<WLAN_AVAILABLE_NETWORK>(),
+                list.dwNumberOfItems as usize,
+            )
+        };
+        let saved = all.iter().filter(|n| n.dwFlags & WLAN_AVAILABLE_NETWORK_HAS_PROFILE != 0);
+        Ok(saved.map(|n| ssid_bytes(&n.dot11Ssid).to_vec()).collect())
+    }
+
+    /// Reads one interface setting as a fixed-size struct.
+    fn query<T: Copy>(&self, interface: &GUID, opcode: WLAN_INTF_OPCODE) -> Result<T, ScanError> {
+        let (mut size, mut data) = (0, null_mut());
+        // SAFETY: valid handle, GUID and out-pointers
+        check(unsafe {
+            WlanQueryInterface(self.handle, interface, opcode, null(), &mut size, &mut data, null_mut())
+        })?;
+        let data = Buffer(data.cast::<T>());
+        if (size as usize) < size_of::<T>() {
+            return Err(ScanError::Failed("short reply from the Wi-Fi driver".into()));
+        }
+        Ok(*data)
+    }
+
+    pub fn connection(&self, interface: &GUID) -> Result<WLAN_CONNECTION_ATTRIBUTES, ScanError> {
+        self.query(interface, wlan_intf_opcode_current_connection)
+    }
+
+    pub fn rssi(&self, interface: &GUID) -> Result<i32, ScanError> {
+        self.query(interface, wlan_intf_opcode_rssi)
+    }
+
+    /// PHY types the adapter supports, in driver order.
+    pub fn phy_types(&self, interface: &GUID) -> Result<Vec<DOT11_PHY_TYPE>, ScanError> {
+        let mut caps = null_mut();
+        // SAFETY: valid handle, GUID and out-pointer
+        check(unsafe { WlanGetInterfaceCapability(self.handle, interface, null(), &mut caps) })?;
+        let caps = Buffer(caps);
+        let count = (caps.dwNumberOfSupportedPhys as usize).min(caps.dot11PhyTypes.len());
+        Ok(caps.dot11PhyTypes[..count].to_vec())
+    }
+}
+
+/// Text of an SSID as the API returned it.
+pub fn ssid_text(ssid: &DOT11_SSID) -> String {
+    crate::wifi::ssid_text(ssid_bytes(ssid))
+}
