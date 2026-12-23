@@ -174,3 +174,77 @@ fn nested(e: &mut Elements, section: &str, line: &str) {
         _ => {}
     }
 }
+
+fn suites(rsn: &mut Rsn, key: &str, value: &str) {
+    match key {
+        "authentication suites" => {
+            // "IEEE 802.1X" and "FT/IEEE 802.1X" contain spaces, so match on substrings
+            let known =
+                [("SAE", 8), ("OWE", 18), ("SUITE-B-192", 12), ("SUITE-B", 11), ("802.1X", 1), ("PSK", 2)];
+            rsn.akms = known.iter().filter(|(name, _)| value.contains(name)).map(|(_, akm)| *akm).collect();
+        }
+        "pairwise ciphers" => {
+            rsn.ciphers = value.split_whitespace().map(|c| if c == "TKIP" { 2 } else { 4 }).collect();
+        }
+        "capabilities" => rsn.mfp_required = value.contains("MFP-required"),
+        _ => {}
+    }
+}
+
+/// `2 streams: MCS 0-9`, listed from one stream up until "not supported".
+fn mcs_line(caps: &mut Option<PhyCaps>, key: &str, value: &str) {
+    let Some(streams) = key.strip_suffix(" streams").and_then(|n| n.parse::<u8>().ok()) else { return };
+    let Some(mcs) = value.rsplit_once('-').and_then(|(_, top)| top.trim().parse().ok()) else { return };
+    let caps = caps.get_or_insert_default();
+    if caps.streams.unwrap_or(0) < streams {
+        (caps.streams, caps.mcs) = (Some(streams), Some(mcs));
+    }
+}
+
+/// Printed by newer iw releases; older ones hand us the raw bytes instead.
+fn he_operation(op: &mut HeOp, key: &str, value: &str) {
+    match (key, &mut op.wide6) {
+        ("primary channel", _) => op.primary6 = number(value),
+        ("channel width", wide) => {
+            let code = match number::<u32>(value) {
+                Some(20) => 0,
+                Some(40) => 1,
+                Some(80) if !value.contains("160") => 2,
+                Some(80 | 160) => 3,
+                _ => return,
+            };
+            *wide = Some(WideOp { code, ..Default::default() });
+        }
+        ("center frequency segment 0", Some(wide)) => wide.segment0 = number(value).unwrap_or(0),
+        ("center frequency segment 1", Some(wide)) => wide.segment1 = number(value).unwrap_or(0),
+        _ => {}
+    }
+}
+
+/// `EHT bw <= 80 MHz, max NSS for MCS 0-9: Rx=2, Tx=2`. The heading alone already proves
+/// Wi-Fi 7, so streams stay unknown if this line ever changes shape.
+fn eht_line(caps: &mut PhyCaps, key: &str, value: &str) {
+    let Some((_, range)) = key.split_once("max nss for mcs ") else { return };
+    let mcs = range.rsplit_once('-').and_then(|(_, top)| top.parse().ok());
+    let streams = value.strip_prefix("Rx=").and_then(number::<u8>).filter(|&n| n > 0);
+    if streams.is_some() && caps.streams.unwrap_or(0) <= streams.unwrap_or(0) {
+        (caps.streams, caps.mcs) = (streams, mcs.max(caps.mcs));
+    }
+}
+
+/// Parses `iw dev <iface> link`; `None` when not associated.
+pub fn parse_link(text: &str) -> Option<Link> {
+    let mac = parse_mac(text.strip_prefix("Connected to ")?.get(..17)?)?;
+    let mut link = Link { bssid: Some(mac_text(mac)), ..Default::default() };
+    for (key, value) in text.lines().filter_map(|l| l.trim().split_once(':')) {
+        match key {
+            "SSID" => link.ssid = ssid_text(&unescape(value.trim())),
+            "signal" => link.rssi = number(value),
+            "rx bitrate" => link.rx_rate = number(value),
+            "tx bitrate" => link.tx_rate = number(value),
+            _ => {}
+        }
+    }
+    link.quality = link.rssi.map(crate::wifi::quality);
+    Some(link)
+}
