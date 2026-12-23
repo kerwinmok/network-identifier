@@ -135,3 +135,65 @@ fn guid_text(g: &GUID) -> String {
     let tail: String = d[2..].iter().map(|b| format!("{b:02X}")).collect();
     format!("{{{:08X}-{:04X}-{:04X}-{:02X}{:02X}-{tail}}}", g.data1, g.data2, g.data3, d[0], d[1])
 }
+
+/// Registry class key that lists every network adapter's driver.
+const NET_CLASS: &str = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}";
+
+/// Driver vendor, version and date for the adapter with this GUID.
+fn driver(id: &str) -> Option<String> {
+    let slot = (0..200).map(|i| format!(r"{NET_CLASS}\{i:04}")).find(|key| {
+        reg_string(key, "NetCfgInstanceId").is_some_and(|found| found.eq_ignore_ascii_case(id))
+    })?;
+    let parts = ["ProviderName", "DriverVersion", "DriverDate"];
+    let text: Vec<String> = parts.iter().filter_map(|name| reg_string(&slot, name)).collect();
+    (!text.is_empty()).then(|| text.join(" "))
+}
+
+fn reg_string(key: &str, name: &str) -> Option<String> {
+    let nul = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (key, name) = (nul(key), nul(name));
+    let mut value = [0u16; 128];
+    let mut size = size_of_val(&value) as u32;
+    // SAFETY: strings are NUL-terminated and `size` matches the value buffer
+    let code = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_SZ,
+            null_mut(),
+            value.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    let len = value.iter().position(|&c| c == 0)?;
+    (code == 0).then(|| String::from_utf16_lossy(&value[..len]))
+}
+
+/// Newest Wi-Fi generation in the adapter's PHY list.
+pub fn phy_label(types: &[DOT11_PHY_TYPE]) -> Option<&'static str> {
+    let generations = [
+        (dot11_phy_type_eht, "Wi-Fi 7 (be)"),
+        (dot11_phy_type_he, "Wi-Fi 6 (ax)"),
+        (dot11_phy_type_vht, "Wi-Fi 5 (ac)"),
+        (dot11_phy_type_ht, "Wi-Fi 4 (n)"),
+    ];
+    generations.iter().find(|(kind, _)| types.contains(kind)).map(|(_, label)| *label)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_guids_like_the_ip_helper_api() {
+        let guid = GUID::from_u128(0x01234567_89ab_cdef_0123_456789abcdef);
+        assert_eq!(guid_text(&guid), "{01234567-89AB-CDEF-0123-456789ABCDEF}");
+    }
+
+    #[test]
+    fn names_the_newest_phy() {
+        assert_eq!(phy_label(&[dot11_phy_type_ht, dot11_phy_type_he]), Some("Wi-Fi 6 (ax)"));
+        assert_eq!(phy_label(&[]), None);
+    }
+}
