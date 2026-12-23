@@ -162,3 +162,25 @@ tr:hover .tag { background: var(--surface); }
 .more dt { display: inline; color: var(--muted); }
 .more dd { display: inline; margin-left: 6px; }
 .detail button { margin-top: 7px; }
+
+#tip {
+  position: fixed; z-index: 9; max-width: 300px; padding: 7px 10px; pointer-events: none;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.18); font-variant-numeric: tabular-nums;
+}
+#tip div { display: flex; justify-content: space-between; gap: 16px; }
+#tip div span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#tip p { color: var(--muted); }
+
+@media (max-width: 900px) {
+  body { height: auto; }
+  header { flex-wrap: wrap; }
+  #status { order: 3; flex-basis: 100%; }
+  .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mid { grid-template-columns: minmax(0, 1fr); }
+  .filters { flex-wrap: wrap; }
+}
+@media (max-width: 560px) {
+  #spectrum { flex-direction: column; }
+  .speed { flex-wrap: wrap; }
+}
