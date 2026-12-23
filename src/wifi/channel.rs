@@ -84,10 +84,7 @@ pub struct Span {
 
 impl Span {
     pub fn new(center: u32, width: u32) -> Span {
-        Span {
-            lo: center.saturating_sub(width / 2),
-            hi: center + width / 2,
-        }
+        Span { lo: center.saturating_sub(width / 2), hi: center + width / 2 }
     }
 
     /// Fraction (0..=1) of `self` that `other` sits on.
