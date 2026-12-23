@@ -583,3 +583,116 @@ function renderTest() {
   out.replaceChildren('Measured ', el('b', '', `↓ ${mbps(down_mbps)}`), '  ', el('b', '', `↑ ${mbps(up_mbps)}`), ` using ${fixed(bytes / 1e6)} MB. `);
   if (!test.via_wifi) out.append(el('span', '', 'This PC sent it over another adapter, so it is not your Wi-Fi speed.'));
 }
+
+// ---- status, export and events -------------------------------------------
+
+function renderStatus() {
+  if (state.lost) return setText($('status'), 'Disconnected. Start wifi-identifier again to resume.');
+  if (!state.scan) return;
+  const age = Math.max(0, Math.round((Date.now() - state.scan.time) / 1000));
+  const names = new Set(state.scan.networks.filter((n) => !n.hidden).map((n) => n.ssid)).size;
+  const freshness = state.live?.scanning ? 'scanning…' : `updated ${age} s ago`;
+  setText($('status'), `${names} networks, ${state.scan.networks.length} access points, ${freshness} via ${state.scan.backend}`);
+}
+
+function renderBanner() {
+  const { error, message } = state.scan;
+  $('banner').hidden = !error;
+  if (!error) return;
+  setText($('banner').firstElementChild, message);
+  $('location').hidden = error.kind !== 'location_denied';
+}
+
+function copyRow(n, button) {
+  const text = [name(n), n.bssid, vendor(n), dbm(n), `est. ${distance(n.distance_m)}`, `${n.band} GHz ch ${n.channel}`, widthText(n), n.standard || DASH, or(n.streams, (s) => `${s}x${s}`), `max PHY ${mbps(n.max_rate)}`, n.security.label, `score ${n.score.total}`].join('\t');
+  navigator.clipboard.writeText(text).then(() => {
+    setText(button, 'Copied');
+    setTimeout(() => setText(button, 'Copy row'), 1500);
+  });
+}
+
+function download(filename, type, text) {
+  const link = el('a');
+  link.href = URL.createObjectURL(new Blob([text], { type }));
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+}
+
+function toCsv() {
+  const fields = {
+    ssid: (n) => n.ssid, bssid: (n) => n.bssid, vendor: (n) => n.vendor, connected: (n) => n.active,
+    rssi_dbm: (n) => n.rssi, rssi_is_estimate: (n) => n.rssi_estimated, quality_pct: (n) => n.quality,
+    est_distance_m: (n) => n.distance_m.toFixed(1), band_ghz: (n) => n.band, channel: (n) => n.channel, freq_mhz: (n) => n.freq,
+    center_mhz: (n) => n.layout?.center, width_mhz: width, standard: (n) => n.standard, streams: (n) => n.streams,
+    max_phy_mbps: (n) => n.max_rate?.toFixed(1), est_rate_mbps: (n) => n.expected_rate?.toFixed(1),
+    co_channel: (n) => n.co_channel, overlapping: (n) => n.overlapping, utilization_pct: (n) => n.load?.utilization.toFixed(1),
+    stations: (n) => n.load?.stations, security: (n) => n.security.label, score: (n) => n.score.total,
+  };
+  const cell = (value) => {
+    let text = value == null ? '' : String(value);
+    // a network named "=cmd()" must not become a spreadsheet formula
+    if (typeof value === 'string' && /^[=+@\t\r-]/.test(text)) text = `'${text}`;
+    return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+  };
+  const lines = state.scan.networks.map((n) => Object.values(fields).map((get) => cell(get(n))).join(','));
+  return [Object.keys(fields).join(','), ...lines].join('\r\n') + '\r\n';
+}
+
+function pressBand() {
+  for (const b of document.querySelectorAll('.bands button')) b.setAttribute('aria-pressed', String(b.dataset.band === state.band));
+}
+
+/** Also covers intervals set on the command line that the menu does not list. */
+function showInterval(seconds) {
+  const menu = $('interval');
+  if (document.activeElement === menu || menu.value === String(seconds)) return;
+  if (![...menu.options].some((o) => o.value === String(seconds))) menu.add(new Option(`${seconds} s`, seconds));
+  menu.value = String(seconds);
+}
+
+function setTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+}
+
+function start() {
+  setTheme(localStorage.getItem('theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+  buildHead();
+  $('theme').addEventListener('click', () => {
+    const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    localStorage.setItem('theme', theme);
+    setTheme(theme);
+  });
+  $('scan').addEventListener('click', () => send('/api/scan'));
+  $('auto').addEventListener('change', (e) => send(`/api/auto?on=${e.target.checked ? 1 : 0}`));
+  $('interval').addEventListener('change', (e) => send(`/api/interval?s=${e.target.value}`));
+  $('test').addEventListener('click', () => send(state.live?.test.running ? '/api/test/stop' : '/api/test/start'));
+  $('location').addEventListener('click', () => send('/api/location'));
+  $('json').addEventListener('click', () => state.scan && download('wifi-scan.json', 'application/json', JSON.stringify(state.scan, null, 2)));
+  $('csv').addEventListener('click', () => state.scan && download('wifi-scan.csv', 'text/csv', toCsv()));
+  $('search').addEventListener('input', (e) => { state.query = e.target.value.trim().toLowerCase(); renderTable(); });
+  for (const b of document.querySelectorAll('.bands button')) {
+    b.addEventListener('click', () => { state.band = b.dataset.band; pressBand(); renderTable(); });
+  }
+  for (const id of ['closest', 'widest', 'best', 'active']) $(id).addEventListener('click', () => reveal($(id).network));
+  tipOn($('best'), () => ($('best').network ? scoreTip($('best').network) : ['', [], 'No network to score yet.']));
+  new ResizeObserver(renderSpectrum).observe($('spectrum'));
+  setInterval(renderStatus, 1000);
+
+  const events = new EventSource('/events');
+  events.onopen = () => { state.lost = false; renderStatus(); };
+  events.onerror = () => { state.lost = true; renderStatus(); };
+  events.addEventListener('scan', (e) => {
+    state.scan = JSON.parse(e.data);
+    renderBanner(); renderCards(); renderTable(); renderSpectrum(); renderAdapter(); renderStatus();
+    if (state.live) renderActive();
+  });
+  events.addEventListener('live', (e) => {
+    state.live = JSON.parse(e.data);
+    $('auto').checked = state.live.auto;
+    showInterval(state.live.interval);
+    renderActive(); renderAdapter(); renderSpark(); renderLatency(); renderTest(); renderStatus();
+  });
+}
+
+start();
