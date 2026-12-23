@@ -1,0 +1,3 @@
+//! Wi-Fi scanning, 802.11 parsing and ranking.
+
+pub mod channel;
