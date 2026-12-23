@@ -71,3 +71,54 @@ fn reply(out: &mut impl Write, status: &str, kind: &str, body: &str) -> io::Resu
     )?;
     out.flush()
 }
+
+pub fn serve(listener: TcpListener, shared: Arc<Shared>) {
+    let open = Arc::new(AtomicUsize::new(0));
+    let port = listener.local_addr().map_or(0, |a| a.port());
+    for stream in listener.incoming().flatten() {
+        if open.load(SeqCst) >= MAX_CONNECTIONS {
+            continue; // dropping the socket closes it
+        }
+        open.fetch_add(1, SeqCst);
+        let (shared, count) = (shared.clone(), open.clone());
+        let handler = move || {
+            // the only errors here are browsers hanging up
+            let _ = handle(stream, port, &shared);
+            count.fetch_sub(1, SeqCst);
+        };
+        if std::thread::Builder::new().stack_size(256 * 1024).spawn(handler).is_err() {
+            open.fetch_sub(1, SeqCst);
+        }
+    }
+}
+
+fn handle(stream: TcpStream, port: u16, shared: &Arc<Shared>) -> io::Result<()> {
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+    let mut out = stream.try_clone()?;
+    let Some(request) = read_request(BufReader::new(stream)) else {
+        return reply(&mut out, "400 Bad Request", "text/plain", "bad request");
+    };
+    if !local_host(&request.host, port) {
+        return reply(&mut out, "403 Forbidden", "text/plain", "unexpected host");
+    }
+    let ok = "200 OK";
+    match (request.method.as_str(), request.path.as_str()) {
+        ("GET", "/") => reply(&mut out, ok, "text/html; charset=utf-8", PAGE),
+        ("GET", "/app.css") => reply(&mut out, ok, "text/css; charset=utf-8", STYLE),
+        ("GET", "/app.js") => reply(&mut out, ok, "text/javascript; charset=utf-8", SCRIPT),
+        ("GET", "/icon.svg") => reply(&mut out, ok, "image/svg+xml", ICON),
+        ("GET", "/events") => {
+            shared.client_joined();
+            let result = stream_events(&mut out, shared);
+            shared.client_left();
+            result
+        }
+        ("POST", _) if !request.trusted => reply(&mut out, "403 Forbidden", "text/plain", "missing header"),
+        ("POST", path) => match command(path, &request.query, shared) {
+            true => reply(&mut out, ok, "application/json", "{}"),
+            false => reply(&mut out, "404 Not Found", "text/plain", "unknown command"),
+        },
+        _ => reply(&mut out, "404 Not Found", "text/plain", "not found"),
+    }
+}
