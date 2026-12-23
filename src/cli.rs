@@ -114,3 +114,58 @@ fn table(s: &Snapshot, band: Option<&str>) -> String {
     let _ = writeln!(out, "\n{} access points via {} in {} ms", shown.len(), s.backend, s.scan_ms);
     out
 }
+
+/// The headline picks, one per line.
+fn summary(out: &mut String, s: &Snapshot) {
+    let pick = |id: &Option<String>| s.networks.iter().find(|r| Some(&r.id) == id.as_ref());
+    let name = |r: &Ranked| if r.net.hidden { "(hidden)".to_string() } else { r.net.ssid.clone() };
+    if let Some(r) = pick(&s.winners.closest) {
+        let _ = writeln!(
+            out,
+            "Closest AP     {}, {} dBm, est. {:.1} m line of sight",
+            name(r),
+            r.net.rssi,
+            r.distance_m
+        );
+    }
+    if let Some(r) = pick(&s.winners.widest) {
+        let (width, standard) =
+            (or(r.net.layout, |l| l.width.to_string()), or(r.net.standard, |s| <&str>::from(s).into()));
+        let _ =
+            writeln!(out, "Bandwidth      {}, {width} MHz, {standard}, {} GHz", name(r), r.net.band.label());
+    }
+    if let Some(r) = pick(&s.winners.best) {
+        let rate = or(r.expected_rate, |r| format!("{r:.0} Mbps"));
+        let _ = writeln!(
+            out,
+            "Best expected  {}, score {}, est. {rate} (not a measurement)",
+            name(r),
+            r.score.total
+        );
+    }
+    match &s.link {
+        Some(l) => {
+            let rate = |r: Option<f64>| or(r, |r| format!("{r:.0}"));
+            let _ = writeln!(
+                out,
+                "Connected      {}, link rate {} down / {} up Mbps",
+                l.ssid,
+                rate(l.rx_rate),
+                rate(l.tx_rate)
+            );
+        }
+        None => out.push_str("Connected      no Wi-Fi connection\n"),
+    }
+    for c in &s.channels {
+        let radar = if c.dfs { ", shared with radar" } else { "" };
+        let _ = writeln!(
+            out,
+            "Best channel   {} GHz: {} ({} MHz), {} neighbors{radar}",
+            c.band.label(),
+            c.channel,
+            c.width,
+            c.neighbours
+        );
+    }
+    out.push('\n');
+}
