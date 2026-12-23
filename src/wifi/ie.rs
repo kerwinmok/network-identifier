@@ -25,6 +25,36 @@ pub struct Elements {
     pub wpa: Option<Rsn>,
     /// Fast roaming support: 802.11k reports, 802.11v transitions, 802.11r fast BSS.
     pub roaming: Roaming,
+    pub ht: Option<PhyCaps>,
+    pub ht_op: Option<HtOp>,
+    pub vht: Option<PhyCaps>,
+    pub vht_op: Option<WideOp>,
+}
+
+/// Best modulation an AP advertises for one 802.11 generation.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PhyCaps {
+    pub streams: Option<u8>,
+    pub mcs: Option<u8>,
+    /// Streams and MCS at 160 MHz, when listed separately from narrower widths.
+    pub at160: Option<(u8, u8)>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HtOp {
+    pub primary: u8,
+    /// Secondary 20 MHz channel: +1 above, -1 below, 0 none.
+    pub secondary: i8,
+    /// 802.11-2016 "extended NSS" centre segment, used when VHT leaves its own at 0.
+    pub segment2: u8,
+}
+
+/// Operating width as sent by VHT, HE (6 GHz) and EHT operation elements.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WideOp {
+    pub code: u8,
+    pub segment0: u8,
+    pub segment1: u8,
 }
 
 /// The parts of an RSN or WPA element that decide the security label.
@@ -69,10 +99,14 @@ pub fn parse(ies: &[u8]) -> Elements {
             3 => e.ds_channel = b.first().copied(),
             7 => e.country = country(b),
             11 => e.load = bss_load(b),
+            45 => e.ht = ht_caps(b),
             48 => e.rsn = rsn(b, OUI_IEEE),
             54 => e.roaming.r = true,
+            61 => e.ht_op = ht_op(b),
             70 => e.roaming.k = b.first().is_some_and(|v| v & 0x02 != 0),
             127 => e.roaming.v = b.get(2).is_some_and(|v| v & 0x08 != 0),
+            191 => e.vht = vht_caps(b),
+            192 => e.vht_op = wide_op(b, 0),
             221 if b.starts_with(&[0x00, 0x50, 0xf2, 0x01]) => e.wpa = rsn(&b[4..], OUI_MICROSOFT),
             _ => {}
         }
@@ -118,6 +152,41 @@ fn suites(b: &[u8], at: usize, oui: [u8; 3]) -> (Vec<u8>, usize) {
     let list = b.get(at + 2..).unwrap_or_default();
     let types = list.chunks_exact(4).take(count).filter(|s| s[..3] == oui).map(|s| s[3]).collect();
     (types, at + 2 + count * 4)
+}
+
+fn ht_caps(b: &[u8]) -> Option<PhyCaps> {
+    // info(2) a-mpdu(1) then one byte of receive MCS bits per stream
+    let streams = b.get(3..7)?.iter().take_while(|&&mcs| mcs != 0).count() as u8;
+    Some(PhyCaps { streams: (streams > 0).then_some(streams), mcs: Some(7), at160: None })
+}
+
+fn ht_op(b: &[u8]) -> Option<HtOp> {
+    Some(HtOp {
+        primary: *b.first()?,
+        secondary: match b.get(1)? & 0x03 {
+            1 => 1,
+            3 => -1,
+            _ => 0,
+        },
+        segment2: (le16(b, 2).unwrap_or(0) >> 5) as u8,
+    })
+}
+
+fn vht_caps(b: &[u8]) -> Option<PhyCaps> {
+    let best = nss_map(le16(b, 4)?, [7, 8, 9]);
+    Some(PhyCaps { streams: best.map(|x| x.0), mcs: best.map(|x| x.1), at160: None })
+}
+
+fn wide_op(b: &[u8], at: usize) -> Option<WideOp> {
+    Some(WideOp { code: *b.get(at)?, segment0: *b.get(at + 1)?, segment1: *b.get(at + 2)? })
+}
+
+/// Decodes the VHT/HE "two bits per stream" map into (streams, highest MCS).
+fn nss_map(map: u16, mcs: [u8; 3]) -> Option<(u8, u8)> {
+    (0..8u8).rev().find_map(|i| {
+        let code = usize::from(map >> (2 * i) & 0x03);
+        mcs.get(code).map(|&m| (i + 1, m))
+    })
 }
 
 #[cfg(test)]
@@ -195,5 +264,25 @@ mod tests {
         );
         assert_eq!(e.wpa.unwrap().akms, vec![2]);
         assert_eq!(e.roaming, Roaming { k: true, v: true, r: true });
+    }
+
+    #[test]
+    fn reads_wifi4_elements() {
+        let mut caps = [0u8; 26];
+        caps[3..5].fill(0xff); // two streams
+        let e = parse(&[ie(45, &caps), ie(61, &[36, 0x05, 0, 0, 0, 0])].concat());
+        assert_eq!(e.ht, Some(PhyCaps { streams: Some(2), mcs: Some(7), at160: None }));
+        assert_eq!(e.ht_op, Some(HtOp { primary: 36, secondary: 1, segment2: 0 }));
+        assert_eq!(parse(&ie(61, &[11, 0x07, 0, 0])).ht_op.unwrap().secondary, -1);
+        assert_eq!(parse(&ie(45, &[0, 0])).ht, None);
+    }
+
+    #[test]
+    fn reads_wifi5_elements() {
+        // three streams at MCS 0-9, the rest unsupported
+        let caps = [0, 0, 0, 0, 0b1110_1010, 0xff, 0, 0, 0b1110_1010, 0xff, 0, 0];
+        let e = parse(&[ie(191, &caps), ie(192, &[1, 42, 50, 0, 0])].concat());
+        assert_eq!(e.vht, Some(PhyCaps { streams: Some(3), mcs: Some(9), at160: None }));
+        assert_eq!(e.vht_op, Some(WideOp { code: 1, segment0: 42, segment1: 50 }));
     }
 }
