@@ -120,3 +120,60 @@ impl Drop for Client {
         unsafe { WlanCloseHandle(self.handle, null()) };
     }
 }
+
+/// One entry of the BSS list, with its raw information elements copied out.
+pub struct Bss {
+    pub ssid: Vec<u8>,
+    pub mac: [u8; 6],
+    pub rssi: i32,
+    pub quality: u8,
+    pub freq: u32,
+    pub privacy: bool,
+    pub beacon_interval: u16,
+    pub ies: Vec<u8>,
+}
+
+fn ssid_bytes(ssid: &DOT11_SSID) -> &[u8] {
+    &ssid.ucSSID[..(ssid.uSSIDLength as usize).min(32)]
+}
+
+impl Client {
+    pub fn bss_list(&self, interface: &GUID) -> Result<Vec<Bss>, ScanError> {
+        let mut list = null_mut();
+        // SAFETY: valid handle, GUID and out-pointer
+        check(unsafe {
+            WlanGetNetworkBssList(self.handle, interface, null(), dot11_BSS_type_any, 0, null(), &mut list)
+        })?;
+        let list = Buffer(list);
+        let base = list.0.cast::<u8>();
+        let total = list.dwTotalSize as usize;
+        let header = std::mem::offset_of!(WLAN_BSS_LIST, wlanBssEntries);
+        let stride = size_of::<WLAN_BSS_ENTRY>();
+        let mut out = Vec::with_capacity(list.dwNumberOfItems as usize);
+        for i in 0..list.dwNumberOfItems as usize {
+            let at = header + i * stride;
+            if at + stride > total {
+                break;
+            }
+            // SAFETY: the entry lies inside the buffer, checked just above
+            let entry = unsafe { &*base.add(at).cast::<WLAN_BSS_ENTRY>() };
+            let (start, len) = (at + entry.ulIeOffset as usize, entry.ulIeSize as usize);
+            let ies = if start.checked_add(len).is_some_and(|end| end <= total) {
+                // SAFETY: the element blob lies inside the buffer, checked just above
+                unsafe { std::slice::from_raw_parts(base.add(start), len) }.to_vec()
+            } else {
+                Vec::new()
+            };
+            out.push(Bss {
+                ssid: ssid_bytes(&entry.dot11Ssid).to_vec(),
+                mac: entry.dot11Bssid,
+                rssi: entry.lRssi,
+                quality: entry.uLinkQuality.min(100) as u8,
+                freq: entry.ulChCenterFrequency / 1000,
+                privacy: entry.usCapabilityInformation & 0x0010 != 0,
+                beacon_interval: entry.usBeaconPeriod,
+                ies,
+            });
+        }
+        Ok(out)
+    }
