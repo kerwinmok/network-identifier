@@ -31,6 +31,8 @@ pub fn run(options: &Options) -> std::io::Result<()> {
     let live_thread = std::thread::spawn(move || workers::live_loop(&live));
     if options.open {
         open_window(&url);
+        #[cfg(windows)]
+        drop_own_console();
     }
     shared.wait_until_idle();
     shared.cancel_test.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -70,8 +72,20 @@ fn browsers() -> Vec<PathBuf> {
 }
 
 /// Opens the Windows page that controls whether apps may see Wi-Fi details.
-pub fn open_location_settings() {
-    if cfg!(windows) {
-        spawn("explorer.exe", &["ms-settings:privacy-location"]);
+pub fn open_location_settings() -> bool {
+    cfg!(windows) && spawn("explorer.exe", &["ms-settings:privacy-location"])
+}
+
+/// Started by double-click, Windows gives us a console window of our own that would
+/// only sit behind the dashboard. A console shared with a shell is left alone.
+#[cfg(windows)]
+fn drop_own_console() {
+    use windows_sys::Win32::System::Console::{FreeConsole, GetConsoleProcessList};
+    let mut pids = [0u32; 2];
+    // SAFETY: the count matches the array, and FreeConsole only detaches this process
+    unsafe {
+        if GetConsoleProcessList(pids.as_mut_ptr(), 2) == 1 {
+            FreeConsole();
+        }
     }
 }

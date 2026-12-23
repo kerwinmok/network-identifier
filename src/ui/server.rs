@@ -2,7 +2,7 @@
 
 use super::state::Shared;
 use super::workers;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
@@ -134,7 +134,7 @@ fn command(path: &str, query: &str, shared: &Arc<Shared>) -> bool {
         }
         "/api/test/start" => workers::start_test(shared),
         "/api/test/stop" => shared.cancel_test.store(true, SeqCst),
-        "/api/location" => super::open_location_settings(),
+        "/api/location" => return super::open_location_settings(),
         _ => return false,
     }
     true
@@ -172,6 +172,7 @@ fn stream_events(out: &mut TcpStream, shared: &Shared) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Read;
 
     #[test]
     fn parses_requests() {
